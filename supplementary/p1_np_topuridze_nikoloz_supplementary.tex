@@ -1,0 +1,736 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern,microtype,textcomp}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx,booktabs,longtable,array}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage{enumitem}
+\usepackage[section]{placeins}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{../results/}}
+\setlist{nosep,leftmargin=*}
+\pagenumbering{arabic}
+\newcommand{\dg}{{}^\circ}
+\setlength{\LTpre}{2pt}\setlength{\LTpost}{6pt}
+
+\title{\vspace{-1.5cm}Supplementary document\\[2pt]\large Estimating Solar Noon, Latitude and Longitude of
+Tbilisi from a Stick's Shadow}
+\author{Nikoloz Topuridze\\ Numerical Programming, Project 1, Kutaisi International University\\
+\footnotesize Repository: \url{https://github.com/nikatopu/p1-np-nikoloz-topuridze}}
+\date{01.12.2026}
+
+\begin{document}
+\maketitle
+\noindent This document supports the main report (\texttt{p1\_np\_topuridze\_nikoloz\_report.pdf}). It
+contains the derivations (Section~\ref{sec:deriv}), every result table produced by the code
+(Section~\ref{sec:tables}), the protocol for real photos (Section~\ref{sec:protocol}), the description of
+the simulated data (Section~\ref{sec:data}), the figures for the second data set
+(Section~\ref{sec:figs}) and reproducibility notes (Section~\ref{sec:repro}). \textbf{All results come
+from simulated photos.} The tables in Section~\ref{sec:tables} are copied verbatim from
+\texttt{results/<set>/summary.md}, \texttt{sensitivity.md} and \texttt{model\_check.md}.
+
+\tableofcontents
+
+%======================================================================
+\section{Derivations}\label{sec:deriv}
+
+\subsection{Shadow length and the stick-radius correction}
+A vertical stick of height $H$ and a sun at elevation $h$: the top of the stick projects along the sun's
+rays to a point at horizontal distance $L=H/\tan h = H\cos h/\sin h$ from the foot. In local
+(east, north, up) coordinates with the unit sun vector $(e,n,u)$, $\sin h=u$ and $\cos h=\sqrt{e^2+n^2}$, so
+$L = H\sqrt{e^2+n^2}/u$; this is \texttt{astro.shadow\_of\_stick}. A cylinder of radius $r$ casts the
+shadow of its whole top disc, so the far edge of the shadow lies $r$ beyond the shadow of the centre
+line. The detector measures the far edge, hence $L = L_{\text{measured}} - r$.
+
+\subsection{Latitude}
+The sun's elevation satisfies
+$\sin h = \sin\varphi\sin\delta + \cos\varphi\cos\delta\cos\omega$, where $\omega$ is the hour angle.
+At solar noon $\omega=0$, so $\sin h = \cos(\varphi-\delta)$, i.e.\ $h = 90\dg - |\varphi-\delta|$. In
+the northern hemisphere in winter the sun is to the south ($\varphi>\delta$), so
+\[
+h_{\text{noon}} = 90\dg - \varphi + \delta \quad\Longrightarrow\quad
+\varphi = 90\dg - \arctan\frac{H}{L_{\min}} + \delta .
+\]
+Sensitivity to the length: $\dfrac{\partial\varphi}{\partial L_{\min}} = \dfrac{H}{H^2+L_{\min}^2}$
+(radians per cm), and to the height: $\dfrac{\partial\varphi}{\partial H} = -\dfrac{L_{\min}}{H^2+L_{\min}^2}$.
+A height error is therefore a systematic latitude error (experiment E2).
+
+\paragraph{Declination and equation of time (Spencer, 1971).} With the fractional year
+$\gamma = \frac{2\pi}{365}\bigl(N-1+\frac{t_{\text{UTC}}-12}{24}\bigr)$ ($N$: day of the year),
+\begin{align*}
+\delta &= 0.006918 - 0.399912\cos\gamma + 0.070257\sin\gamma - 0.006758\cos2\gamma\\
+&\quad + 0.000907\sin2\gamma - 0.002697\cos3\gamma + 0.00148\sin3\gamma \quad\text{(radians)},\\
+\text{EoT} &= 229.18\,(0.000075 + 0.001868\cos\gamma - 0.032077\sin\gamma\\
+&\qquad - 0.014615\cos2\gamma - 0.040849\sin2\gamma)\quad\text{(minutes)}.
+\end{align*}
+
+\subsection{Longitude}
+The true solar time (minutes) at clock time $t$ (hours) is
+$T = 60t + \text{EoT} + 4\lambda - 60\cdot\text{UTC}_{\text{offset}}$, since the sun moves $1\dg$ of
+longitude in 4 minutes. At solar noon $T=720$, so
+\[
+\lambda = \frac{720 - 60\,t_{\text{noon}} - \text{EoT} + 60\cdot\text{UTC}_{\text{offset}}}{4},
+\qquad \frac{\partial\lambda}{\partial t_{\text{noon}}} = -15\dg\text{ per hour} = -\frac{1\dg}{240\text{ s}} .
+\]
+
+\paragraph{Why noon is ill-conditioned.} Near noon $L(t)\approx L_{\min}+\frac12 L''(t-t_0)^2$ and
+$L'(t)\approx L''(t-t_0)$. If the estimated derivative has an error $\eta$, its zero moves by
+$\Delta t = \eta/L''$. Small length errors create slope errors $\eta$ of the order of
+(length error)/(photo spacing), and $L''$ is small because the curve is flat, so $\Delta t$ is large. The
+minimum value $L_{\min}$, in contrast, changes only to second order in $\Delta t$. This is why latitude is
+robust and longitude is not (E1).
+
+\paragraph{Model bias.} The declination changes slowly during the day, so the elevation is not exactly
+symmetric about $\omega=0$ and the shortest shadow occurs a few seconds away from true solar noon. The
+model check (Section~\ref{sec:tables}) measures this effect on the exact shadow curve.
+
+\subsection{Natural cubic spline and the Thomas algorithm}
+On nodes $t_0<\dots<t_n$ with $h_i = t_{i+1}-t_i$ the spline on $[t_i,t_{i+1}]$ is
+\[
+s(t) = M_i\frac{(t_{i+1}-t)^3}{6h_i} + M_{i+1}\frac{(t-t_i)^3}{6h_i}
++ \Bigl(\frac{y_i}{h_i}-\frac{M_ih_i}{6}\Bigr)(t_{i+1}-t) + \Bigl(\frac{y_{i+1}}{h_i}-\frac{M_{i+1}h_i}{6}\Bigr)(t-t_i),
+\]
+with $M_i = s''(t_i)$. Continuity of $s'$ at the interior nodes gives, for $i=1,\dots,n-1$,
+\[
+\frac{h_{i-1}}{6}M_{i-1} + \frac{h_{i-1}+h_i}{3}M_i + \frac{h_i}{6}M_{i+1}
+= \frac{y_{i+1}-y_i}{h_i} - \frac{y_i-y_{i-1}}{h_{i-1}},\qquad M_0=M_n=0 .
+\]
+The matrix is tridiagonal and strictly diagonally dominant, so Gaussian elimination without pivoting
+is stable. The Thomas algorithm does it in $O(n)$: forward sweep
+$c'_i = c_i/(b_i-a_ic'_{i-1})$, $d'_i = (d_i-a_id'_{i-1})/(b_i-a_ic'_{i-1})$, then back substitution
+$x_i = d'_i - c'_ix_{i+1}$. The derivative $s'(t)$ is obtained by differentiating the formula above
+exactly.
+
+\subsection{Barycentric Lagrange interpolation}
+With weights $w_i = 1/\prod_{k\ne i}(x_i-x_k)$ the interpolating polynomial is (second, ``true''
+barycentric form)
+\[
+p(x) = \frac{\sum_i \frac{w_i}{x-x_i}y_i}{\sum_i \frac{w_i}{x-x_i}},\qquad p(x_i)=y_i .
+\]
+It costs $O(n)$ per evaluation after $O(n^2)$ for the weights, and is backward stable for nodes with a
+small Lebesgue constant such as Chebyshev points. Times are first scaled to $[-1,1]$; otherwise the
+products $\prod(x_i-x_k)$ of differences in hours would vary over many orders of magnitude. Chebyshev
+times on $[a,b]$: $t_j = \frac{a+b}{2}+\frac{b-a}{2}\cos\frac{(2j+1)\pi}{2n}$, $j=0,\dots,n-1$. They
+minimise $\max|\prod_j(t-t_j)|$, the factor in the interpolation error
+$f(t)-p(t) = \frac{f^{(n)}(\xi)}{n!}\prod_j (t-t_j)$; equispaced nodes make this factor huge near the
+ends of the interval (Runge phenomenon).
+
+\subsection{Least squares: QR instead of the normal equations}
+For a polynomial of degree $d$ we minimise $\|Vc-y\|_2$ with the Vandermonde matrix
+$V_{ik}=s_i^k$ ($s_i$: scaled times). The normal equations $V^{\mathsf T}Vc=V^{\mathsf T}y$ have
+condition number $\kappa(V)^2$. With $V=QR$ ($Q$ orthonormal columns, $R$ upper triangular),
+$\|Vc-y\|_2$ is minimised by $Rc = Q^{\mathsf T}y$, whose condition number is $\kappa(V)$. Scaling time to
+$[-1,1]$ keeps $\kappa(V)$ small (E5b). The derivative of the fit is exact:
+$p'(t) = \frac{2}{b-a}\sum_k k\,c_k s^{k-1}$.
+
+\subsection{Central differences: truncation vs round-off}
+Taylor expansion gives
+$\frac{f(t+h)-f(t-h)}{2h} = f'(t) + \frac{h^2}{6}f'''(\xi)$, a truncation error $O(h^2)$. In floating point
+each value of $f$ carries an error of about $\varepsilon|f|$, which the division by $2h$ turns into a
+round-off error of about $\varepsilon|f|/h$. The total error
+$E(h)\approx \frac{h^2}{6}|f'''| + \frac{\varepsilon|f|}{h}$ is smallest at
+$h^{*}=(3\varepsilon|f|/|f'''|)^{1/3}$, which for double precision is of the order of $10^{-5}$ in our
+units; experiment E6 shows this U-curve.
+
+%======================================================================
+\section{Full result tables}\label{sec:tables}
+
+\subsection{Clean set \texttt{synthetic} (25 Nov 2026): estimates}
+
+Date 2026-11-25, stick 50.0 cm, reference latitude 41.7167 N, longitude 44.7833 E.
+
+\begin{center}\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrrrrr}
+\toprule
+\textbf{batch} & \textbf{method} & \textbf{photos} & \textbf{solar noon} & \textbf{shortest shadow (cm)} & \textbf{latitude} & \textbf{error} & \textbf{longitude} & \textbf{error} & \textbf{max err vs dense (cm)} & \textbf{RMS err vs dense (cm)} \\
+\midrule
+equispaced & spline & 10 & 12:48:30 & 95.454 & 41.771 & +0.054 & 44.689 & -0.094 & 0.412 & 0.166 \\
+equispaced & barycentric & 10 & 12:48:04 & 95.452 & 41.770 & +0.054 & 44.799 & +0.016 & 0.802 & 0.271 \\
+equispaced & lsq & 10 & 12:48:51 & 95.420 & 41.762 & +0.046 & 44.602 & -0.182 & 0.414 & 0.148 \\
+chebyshev & spline & 10 & 12:47:12 & 95.227 & 41.715 & -0.002 & 45.012 & +0.229 & 0.260 & 0.119 \\
+chebyshev & barycentric & 10 & 12:46:31 & 95.230 & 41.716 & -0.001 & 45.183 & +0.399 & 0.255 & 0.121 \\
+chebyshev & lsq & 10 & 12:48:19 & 95.302 & 41.733 & +0.017 & 44.734 & -0.049 & 0.302 & 0.095 \\
+dense & spline & 37 & 12:52:15 & 95.225 & 41.714 & -0.003 & 43.752 & -1.031 & - & - \\
+dense & barycentric & 37 & 11:31:06 & -3392733.570 & -110.571 & -152.288 & 64.034 & +19.251 & - & - \\
+dense & lsq & 37 & 12:48:13 & 95.275 & 41.727 & +0.010 & 44.760 & -0.023 & - & - \\
+\bottomrule
+\end{tabular}}\end{center}
+Note: dense/barycentric: the interpolant dips far below the data, so its minimum is meaningless (high-degree polynomial oscillation, the Runge phenomenon).
+
+Shadow measurement error against the true lengths (synthetic data):
+
+\begingroup\scriptsize\setlength{\tabcolsep}{3pt}
+\begin{longtable}{llrr}
+\toprule
+\textbf{batch} & \textbf{max (cm)} & \textbf{RMS (cm)} & \textbf{mean (cm)} \\
+\midrule\endhead
+equispaced & 0.235 & 0.150 & +0.096 \\
+chebyshev & 0.233 & 0.141 & +0.080 \\
+dense & 0.246 & 0.121 & +0.067 \\
+\bottomrule
+\end{longtable}\endgroup
+
+\subsection{Clean set \texttt{synthetic} (25 Nov 2026): model check}
+
+Date 2026-11-25, stick 50.0 cm, true position 41.7167 N, 44.7833 E.
+
+\begingroup\scriptsize\setlength{\tabcolsep}{3pt}
+\begin{longtable}{ll}
+\toprule
+\textbf{quantity} & \textbf{value} \\
+\midrule\endhead
+time of shortest shadow & 12:47:57.545 \\
+true solar noon (hour angle 0) & 12:48:07.274 \\
+difference & -9.73 s \\
+shortest shadow & 95.2346 cm \\
+declination change & -0.00837 \textdegree{} per hour \\
+latitude error from the inverse formula & +1.1e-05 \textdegree{} \\
+longitude error from the inverse formula & +0.0405 \textdegree{} \\
+\bottomrule
+\end{longtable}\endgroup
+The latitude error is negligible. The longitude error is a bias of the model: the declination changes during the day, so the shortest shadow does not occur exactly at hour angle 0, and 1 s of time is 1/240 \textdegree{} of longitude.
+
+
+\subsection{Realistic set \texttt{simulated\_field} (1 Dec 2026): estimates}
+
+Date 2026-12-01, stick 50.0 cm, reference latitude 41.7167 N, longitude 44.7833 E.
+
+\begin{center}\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrrrrrr}
+\toprule
+\textbf{batch} & \textbf{method} & \textbf{photos} & \textbf{solar noon} & \textbf{shortest shadow (cm)} & \textbf{latitude} & \textbf{error} & \textbf{longitude} & \textbf{error} & \textbf{max err vs dense (cm)} & \textbf{RMS err vs dense (cm)} \\
+\midrule
+equispaced & spline & 10 & 12:51:14 & 99.756 & 41.709 & -0.008 & 44.501 & -0.283 & 0.782 & 0.308 \\
+equispaced & barycentric & 10 & 12:51:05 & 99.757 & 41.709 & -0.008 & 44.539 & -0.245 & 1.908 & 0.509 \\
+equispaced & lsq & 10 & 12:50:52 & 99.801 & 41.719 & +0.003 & 44.596 & -0.187 & 0.745 & 0.291 \\
+chebyshev & spline & 10 & 12:50:56 & 100.018 & 41.769 & +0.052 & 44.577 & -0.206 & 0.517 & 0.219 \\
+chebyshev & barycentric & 10 & 12:49:49 & 100.020 & 41.770 & +0.053 & 44.857 & +0.073 & 0.609 & 0.242 \\
+chebyshev & lsq & 10 & 12:48:39 & 99.826 & 41.725 & +0.009 & 45.148 & +0.365 & 0.453 & 0.213 \\
+dense & spline & 37 & 13:00:52 & 99.882 & 41.737 & +0.020 & 42.095 & -2.689 & - & - \\
+dense & barycentric & 37 & 14:28:48 & -1212790.639 & -111.679 & -153.395 & 20.117 & -24.666 & - & - \\
+dense & lsq & 37 & 12:50:10 & 99.847 & 41.730 & +0.013 & 44.770 & -0.013 & - & - \\
+\bottomrule
+\end{tabular}}\end{center}
+Note: dense/barycentric: the interpolant dips far below the data, so its minimum is meaningless (high-degree polynomial oscillation, the Runge phenomenon).
+
+Shadow measurement error against the true lengths (synthetic data):
+
+\begingroup\scriptsize\setlength{\tabcolsep}{3pt}
+\begin{longtable}{llrr}
+\toprule
+\textbf{batch} & \textbf{max (cm)} & \textbf{RMS (cm)} & \textbf{mean (cm)} \\
+\midrule\endhead
+equispaced & 0.488 & 0.205 & -0.022 \\
+chebyshev & 0.287 & 0.196 & +0.076 \\
+dense & 0.590 & 0.237 & +0.081 \\
+\bottomrule
+\end{longtable}\endgroup
+
+\subsection{Realistic set \texttt{simulated\_field} (1 Dec 2026): model check}
+
+Date 2026-12-01, stick 50.0 cm, true position 41.7167 N, 44.7833 E.
+
+\begingroup\scriptsize\setlength{\tabcolsep}{3pt}
+\begin{longtable}{ll}
+\toprule
+\textbf{quantity} & \textbf{value} \\
+\midrule\endhead
+time of shortest shadow & 12:49:58.691 \\
+true solar noon (hour angle 0) & 12:50:06.612 \\
+difference & -7.92 s \\
+shortest shadow & 99.7897 cm \\
+declination change & -0.00670 \textdegree{} per hour \\
+latitude error from the inverse formula & +7.4e-06 \textdegree{} \\
+longitude error from the inverse formula & +0.0330 \textdegree{} \\
+\bottomrule
+\end{longtable}\endgroup
+The latitude error is negligible. The longitude error is a bias of the model: the declination changes during the day, so the shortest shadow does not occur exactly at hour angle 0, and 1 s of time is 1/240 \textdegree{} of longitude.
+
+
+\clearpage\subsection{Clean set \texttt{synthetic} (25 Nov 2026): sensitivity experiments E1--E7}
+
+\paragraph{E1. Random errors in the data (300 Monte Carlo trials each)}\mbox{}\\[-6pt]
+\begingroup\scriptsize\setlength{\tabcolsep}{3pt}
+\begin{longtable}{llrrrrrr}
+\toprule
+\textbf{batch} & \textbf{method} & \textbf{perturbed} & \textbf{level} & \textbf{mean abs lat err (\textdegree{})} & \textbf{std lat (\textdegree{})} & \textbf{mean abs lon err (\textdegree{})} & \textbf{std lon (\textdegree{})} \\
+\midrule\endhead
+equispaced & spline & time & $\pm$0.5 min & 0.0541 & 0.0006 & 0.107 & 0.086 \\
+equispaced & spline & time & $\pm$1.0 min & 0.0539 & 0.0012 & 0.157 & 0.175 \\
+equispaced & spline & time & $\pm$2.0 min & 0.0526 & 0.0032 & 0.311 & 0.367 \\
+equispaced & spline & length & $\sigma$=0.2 cm & 0.0529 & 0.0460 & 0.850 & 1.163 \\
+equispaced & spline & length & $\sigma$=0.5 cm & 0.0810 & 0.1029 & 1.690 & 2.156 \\
+equispaced & spline & length & $\sigma$=1.0 cm & 0.1683 & 0.1946 & 2.664 & 3.376 \\
+equispaced & barycentric & time & $\pm$0.5 min & 0.0535 & 0.0008 & 0.083 & 0.098 \\
+equispaced & barycentric & time & $\pm$1.0 min & 0.0533 & 0.0016 & 0.150 & 0.184 \\
+equispaced & barycentric & time & $\pm$2.0 min & 0.0522 & 0.0033 & 0.301 & 0.377 \\
+equispaced & barycentric & length & $\sigma$=0.2 cm & 0.0562 & 0.0466 & 0.860 & 1.161 \\
+equispaced & barycentric & length & $\sigma$=0.5 cm & 0.0833 & 0.1029 & 1.893 & 2.460 \\
+equispaced & barycentric & length & $\sigma$=1.0 cm & 0.2414 & 0.3579 & 4.273 & 6.354 \\
+equispaced & lsq & time & $\pm$0.5 min & 0.0459 & 0.0050 & 0.187 & 0.066 \\
+equispaced & lsq & time & $\pm$1.0 min & 0.0449 & 0.0101 & 0.198 & 0.126 \\
+equispaced & lsq & time & $\pm$2.0 min & 0.0452 & 0.0192 & 0.259 & 0.259 \\
+equispaced & lsq & length & $\sigma$=0.2 cm & 0.0490 & 0.0308 & 0.243 & 0.243 \\
+equispaced & lsq & length & $\sigma$=0.5 cm & 0.0688 & 0.0719 & 0.497 & 0.582 \\
+equispaced & lsq & length & $\sigma$=1.0 cm & 0.1256 & 0.1527 & 1.047 & 1.314 \\
+chebyshev & spline & time & $\pm$0.5 min & 0.0019 & 0.0007 & 0.236 & 0.084 \\
+chebyshev & spline & time & $\pm$1.0 min & 0.0023 & 0.0014 & 0.250 & 0.168 \\
+chebyshev & spline & time & $\pm$2.0 min & 0.0034 & 0.0037 & 0.364 & 0.359 \\
+chebyshev & spline & length & $\sigma$=0.2 cm & 0.0384 & 0.0480 & 0.476 & 0.595 \\
+chebyshev & spline & length & $\sigma$=0.5 cm & 0.0878 & 0.1083 & 1.266 & 1.740 \\
+chebyshev & spline & length & $\sigma$=1.0 cm & 0.1791 & 0.2022 & 2.226 & 2.929 \\
+chebyshev & barycentric & time & $\pm$0.5 min & 0.0011 & 0.0005 & 0.400 & 0.127 \\
+chebyshev & barycentric & time & $\pm$1.0 min & 0.0017 & 0.0013 & 0.417 & 0.258 \\
+chebyshev & barycentric & time & $\pm$2.0 min & 0.0041 & 0.0044 & 0.554 & 0.511 \\
+chebyshev & barycentric & length & $\sigma$=0.2 cm & 0.0381 & 0.0471 & 0.609 & 0.673 \\
+chebyshev & barycentric & length & $\sigma$=0.5 cm & 0.1011 & 0.1256 & 1.416 & 1.860 \\
+chebyshev & barycentric & length & $\sigma$=1.0 cm & 0.1877 & 0.2218 & 2.474 & 3.128 \\
+chebyshev & lsq & time & $\pm$0.5 min & 0.0166 & 0.0060 & 0.068 & 0.069 \\
+chebyshev & lsq & time & $\pm$1.0 min & 0.0167 & 0.0118 & 0.119 & 0.134 \\
+chebyshev & lsq & time & $\pm$2.0 min & 0.0234 & 0.0246 & 0.220 & 0.263 \\
+chebyshev & lsq & length & $\sigma$=0.2 cm & 0.0308 & 0.0329 & 0.216 & 0.255 \\
+chebyshev & lsq & length & $\sigma$=0.5 cm & 0.0702 & 0.0862 & 0.521 & 0.647 \\
+chebyshev & lsq & length & $\sigma$=1.0 cm & 0.1425 & 0.1740 & 1.054 & 1.353 \\
+\bottomrule
+\end{longtable}\endgroup
+\paragraph{E2. Error in the measured stick height (spline)}\mbox{}\\[-6pt]
+\begingroup\scriptsize\setlength{\tabcolsep}{3pt}
+\begin{longtable}{llrr}
+\toprule
+\textbf{batch} & \textbf{height error (cm)} & \textbf{latitude} & \textbf{latitude error (\textdegree{})} \\
+\midrule\endhead
+equispaced & -2 & 42.721 & +1.004 \\
+equispaced & -1 & 42.244 & +0.527 \\
+equispaced & -0.5 & 42.007 & +0.290 \\
+equispaced & +0 & 41.771 & +0.054 \\
+equispaced & +0.5 & 41.536 & -0.181 \\
+equispaced & +1 & 41.302 & -0.415 \\
+equispaced & +2 & 40.837 & -0.880 \\
+chebyshev & -2 & 42.666 & +0.950 \\
+chebyshev & -1 & 42.189 & +0.472 \\
+chebyshev & -0.5 & 41.951 & +0.234 \\
+chebyshev & +0 & 41.715 & -0.002 \\
+chebyshev & +0.5 & 41.480 & -0.237 \\
+chebyshev & +1 & 41.245 & -0.471 \\
+chebyshev & +2 & 40.780 & -0.937 \\
+\bottomrule
+\end{longtable}\endgroup
+\paragraph{E3. Number of photos (subsets of the dense set)}\mbox{}\\[-6pt]
+\begingroup\scriptsize\setlength{\tabcolsep}{3pt}
+\begin{longtable}{llrrrr}
+\toprule
+\textbf{times} & \textbf{method} & \textbf{photos} & \textbf{interp. max err (cm)} & \textbf{abs lat err (\textdegree{})} & \textbf{abs lon err (\textdegree{})} \\
+\midrule\endhead
+equispaced & spline & 5 & 0.603 & 0.0192 & 0.317 \\
+equispaced & barycentric & 5 & 0.27 & 0.0273 & 0.0347 \\
+equispaced & lsq & 5 & 0.27 & 0.0273 & 0.0347 \\
+equispaced & spline & 10 & 0.299 & 0.000546 & 0.29 \\
+equispaced & barycentric & 10 & 1.3 & 0.00124 & 0.123 \\
+equispaced & lsq & 10 & 0.215 & 0.0165 & 0.0149 \\
+equispaced & spline & 15 & 0.278 & 0.00511 & 0.226 \\
+equispaced & barycentric & 15 & 3.63 & 0.00507 & 0.213 \\
+equispaced & lsq & 15 & 0.234 & 0.0156 & 0.0507 \\
+equispaced & spline & 25 & 0.22 & 0.00334 & 0.13 \\
+equispaced & barycentric & 25 & $3.33\mathrm{e}{3}$ & 152 & 25 \\
+equispaced & lsq & 25 & 0.191 & 0.0116 & 0.00011 \\
+equispaced & spline & 37 & $1.42\mathrm{e}{-14}$ & 0.00298 & 1.03 \\
+equispaced & barycentric & 37 & 0 & 152 & 19.3 \\
+equispaced & lsq & 37 & 0.153 & 0.01 & 0.0229 \\
+chebyshev & spline & 5 & 0.227 & 0.0221 & 0.309 \\
+chebyshev & barycentric & 5 & 0.238 & 0.0289 & 0.0254 \\
+chebyshev & lsq & 5 & 0.238 & 0.0289 & 0.0254 \\
+chebyshev & spline & 10 & 0.224 & 0.00559 & 0.118 \\
+chebyshev & barycentric & 10 & 0.22 & 0.00523 & 0.129 \\
+chebyshev & lsq & 10 & 0.221 & 0.0119 & 0.0282 \\
+chebyshev & spline & 15 & 0.275 & 0.0035 & 0.656 \\
+chebyshev & barycentric & 15 & 0.309 & 0.000831 & 0.717 \\
+chebyshev & lsq & 15 & 0.188 & 0.00145 & 0.00775 \\
+chebyshev & spline & 23 & 0.187 & 0.00782 & 0.467 \\
+chebyshev & barycentric & 23 & 0.181 & 0.00887 & 0.5 \\
+chebyshev & lsq & 23 & 0.177 & 0.00727 & 0.0196 \\
+chebyshev & spline & 29 & 0.227 & 0.00465 & 0.198 \\
+chebyshev & barycentric & 29 & 2.07 & 146 & 19.2 \\
+chebyshev & lsq & 29 & 0.148 & 0.0178 & 0.0237 \\
+\bottomrule
+\end{longtable}\endgroup
+\paragraph{E4. Image quality and detector settings (equispaced batch, spline)}\mbox{}\\[-6pt]
+\begingroup\scriptsize\setlength{\tabcolsep}{3pt}
+\begin{longtable}{llrrr}
+\toprule
+\textbf{case} & \textbf{length RMS err (cm)} & \textbf{length max err (cm)} & \textbf{lat err (\textdegree{})} & \textbf{lon err (\textdegree{})} \\
+\midrule\endhead
+baseline & 0.150 & 0.235 & +0.0542 & -0.094 \\
+noise $\sigma$=0.02 & 0.160 & 0.286 & +0.0545 & -0.209 \\
+noise $\sigma$=0.05 & 0.192 & 0.334 & +0.0546 & -0.082 \\
+noise $\sigma$=0.1 & 0.238 & 0.420 & +0.0405 & +1.911 \\
+k = 2 & 0.151 & 0.238 & +0.0543 & -0.124 \\
+k = 4 & 0.150 & 0.221 & +0.0537 & -0.079 \\
+blur $\sigma$ = 0.0 & 0.370 & 0.553 & +0.0540 & +0.107 \\
+blur $\sigma$ = 2.5 & 0.057 & 0.100 & -0.0040 & -0.137 \\
+\bottomrule
+\end{longtable}\endgroup
+\paragraph{E5a. float32 vs float64 (same data)}\mbox{}\\[-6pt]
+\begingroup\scriptsize\setlength{\tabcolsep}{3pt}
+\begin{longtable}{llrrr}
+\toprule
+\textbf{batch} & \textbf{method} & \textbf{noon difference (s)} & \textbf{lat difference (\textdegree{})} & \textbf{lon difference (\textdegree{})} \\
+\midrule\endhead
+equispaced & spline & 0.011 & $3.77\mathrm{e}{-7}$ & $4.43\mathrm{e}{-5}$ \\
+equispaced & barycentric & 3.252 & $9.85\mathrm{e}{-6}$ & $1.35\mathrm{e}{-2}$ \\
+equispaced & lsq & 0.002 & $4.89\mathrm{e}{-9}$ & $9.03\mathrm{e}{-6}$ \\
+chebyshev & spline & 0.000 & $8.62\mathrm{e}{-8}$ & $2.43\mathrm{e}{-7}$ \\
+chebyshev & barycentric & 1.070 & $2.02\mathrm{e}{-6}$ & $4.46\mathrm{e}{-3}$ \\
+chebyshev & lsq & 0.000 & $6.51\mathrm{e}{-7}$ & $5.37\mathrm{e}{-7}$ \\
+\bottomrule
+\end{longtable}\endgroup
+\paragraph{E5b. Vandermonde system (equispaced nodes in time)}\mbox{}\\[-6pt]
+\begingroup\scriptsize\setlength{\tabcolsep}{3pt}
+\begin{longtable}{llrrr}
+\toprule
+\textbf{nodes} & \textbf{cond(V), raw hours} & \textbf{cond(V), scaled} & \textbf{max diff to barycentric, raw (cm)} & \textbf{scaled (cm)} \\
+\midrule\endhead
+4 & $7.73\mathrm{e}{6}$ & $8.01\mathrm{e}{0}$ & $1.71\mathrm{e}{-13}$ & $4.26\mathrm{e}{-14}$ \\
+10 & $7.52\mathrm{e}{19}$ & $4.63\mathrm{e}{3}$ & $2.06\mathrm{e}{-3}$ & $3.41\mathrm{e}{-13}$ \\
+16 & $3.92\mathrm{e}{28}$ & $3.28\mathrm{e}{6}$ & $1.21\mathrm{e}{1}$ & $3.09\mathrm{e}{-10}$ \\
+22 & $3.33\mathrm{e}{34}$ & $2.50\mathrm{e}{9}$ & $1.59\mathrm{e}{2}$ & $3.30\mathrm{e}{-7}$ \\
+30 & $5.11\mathrm{e}{43}$ & $1.84\mathrm{e}{13}$ & $1.83\mathrm{e}{4}$ & $1.06\mathrm{e}{0}$ \\
+\bottomrule
+\end{longtable}\endgroup
+\paragraph{E6. Central-difference step size (spline, equispaced batch)}\mbox{}\\[-6pt]
+\begingroup\scriptsize\setlength{\tabcolsep}{3pt}
+\begin{longtable}{llr}
+\toprule
+\textbf{h (hours)} & \textbf{derivative error at 12:00 (cm/h)} & \textbf{noon error (s)} \\
+\midrule\endhead
+$1\mathrm{e}{-1}$ & $8.50\mathrm{e}{-3}$ & 1.93 \\
+$1\mathrm{e}{-2}$ & $8.50\mathrm{e}{-5}$ & 0.0439 \\
+$1\mathrm{e}{-3}$ & $8.50\mathrm{e}{-7}$ & 0.000439 \\
+$1\mathrm{e}{-4}$ & $8.56\mathrm{e}{-9}$ & $4.41\mathrm{e}{-6}$ \\
+$1\mathrm{e}{-5}$ & $3.54\mathrm{e}{-11}$ & $2.92\mathrm{e}{-7}$ \\
+$1\mathrm{e}{-6}$ & $8.49\mathrm{e}{-9}$ & $9.74\mathrm{e}{-7}$ \\
+$1\mathrm{e}{-7}$ & $7.24\mathrm{e}{-8}$ & $1.72\mathrm{e}{-5}$ \\
+$1\mathrm{e}{-8}$ & $9.22\mathrm{e}{-7}$ & 0.000145 \\
+$1\mathrm{e}{-9}$ & $2.63\mathrm{e}{-6}$ & 0.00102 \\
+$1\mathrm{e}{-10}$ & $5.24\mathrm{e}{-5}$ & 0.00781 \\
+$1\mathrm{e}{-11}$ & $1.12\mathrm{e}{-3}$ & 0.00846 \\
+$1\mathrm{e}{-12}$ & $3.25\mathrm{e}{-3}$ & 0.316 \\
+$1\mathrm{e}{-13}$ & $1.75\mathrm{e}{-2}$ & 0.137 \\
+\bottomrule
+\end{longtable}\endgroup
+\paragraph{E7. Least-squares degree: error without noise, and spread with length noise $\sigma$ = 0.5 cm (200 trials)}\mbox{}\\[-6pt]
+\begingroup\scriptsize\setlength{\tabcolsep}{3pt}
+\begin{longtable}{llrrrrr}
+\toprule
+\textbf{batch} & \textbf{method} & \textbf{lat err, no noise (\textdegree{})} & \textbf{lon err, no noise (\textdegree{})} & \textbf{std lat (\textdegree{})} & \textbf{std lon (\textdegree{})} & \textbf{RMS lon err (\textdegree{})} \\
+\midrule\endhead
+equispaced & lsq, degree 2 & -0.0284 & +0.096 & 0.0609 & 0.190 & 0.216 \\
+equispaced & lsq, degree 3 & -0.0022 & -0.515 & 0.0569 & 0.455 & 0.727 \\
+equispaced & lsq, degree 4 & +0.0457 & -0.182 & 0.0754 & 0.633 & 0.644 \\
+equispaced & lsq, degree 5 & +0.0471 & -0.216 & 0.0746 & 0.823 & 0.868 \\
+equispaced & lsq, degree 6 & +0.0505 & -0.142 & 0.0808 & 1.280 & 1.282 \\
+equispaced & lsq, degree 7 & +0.0617 & -0.390 & 0.0934 & 1.733 & 1.847 \\
+equispaced & lsq, degree 8 & +0.0663 & -0.070 & 0.0903 & 2.041 & 2.041 \\
+equispaced & spline & +0.0542 & -0.094 & 0.1049 & 2.259 & 2.259 \\
+equispaced & barycentric & +0.0536 & +0.016 & 0.1031 & 2.397 & 2.408 \\
+chebyshev & lsq, degree 2 & -0.0491 & +0.148 & 0.0626 & 0.187 & 0.245 \\
+chebyshev & lsq, degree 3 & -0.0269 & -0.341 & 0.0682 & 0.451 & 0.585 \\
+chebyshev & lsq, degree 4 & +0.0166 & -0.049 & 0.0797 & 0.747 & 0.747 \\
+chebyshev & lsq, degree 5 & +0.0164 & -0.047 & 0.0862 & 0.964 & 0.964 \\
+chebyshev & lsq, degree 6 & +0.0152 & -0.070 & 0.0965 & 1.367 & 1.378 \\
+chebyshev & lsq, degree 7 & +0.0230 & -0.222 & 0.1050 & 1.672 & 1.692 \\
+chebyshev & lsq, degree 8 & +0.0308 & +0.159 & 0.1011 & 2.142 & 2.144 \\
+chebyshev & spline & -0.0018 & +0.229 & 0.1215 & 1.776 & 1.838 \\
+chebyshev & barycentric & -0.0009 & +0.399 & 0.1101 & 1.713 & 1.745 \\
+\bottomrule
+\end{longtable}\endgroup
+
+\clearpage\subsection{Realistic set \texttt{simulated\_field} (1 Dec 2026): sensitivity experiments E1--E7}
+
+\paragraph{E1. Random errors in the data (300 Monte Carlo trials each)}\mbox{}\\[-6pt]
+\begingroup\scriptsize\setlength{\tabcolsep}{3pt}
+\begin{longtable}{llrrrrrr}
+\toprule
+\textbf{batch} & \textbf{method} & \textbf{perturbed} & \textbf{level} & \textbf{mean abs lat err (\textdegree{})} & \textbf{std lat (\textdegree{})} & \textbf{mean abs lon err (\textdegree{})} & \textbf{std lon (\textdegree{})} \\
+\midrule\endhead
+equispaced & spline & time & $\pm$0.5 min & 0.0080 & 0.0008 & 0.283 & 0.088 \\
+equispaced & spline & time & $\pm$1.0 min & 0.0084 & 0.0017 & 0.282 & 0.171 \\
+equispaced & spline & time & $\pm$2.0 min & 0.0096 & 0.0038 & 0.381 & 0.369 \\
+equispaced & spline & length & $\sigma$=0.2 cm & 0.0370 & 0.0442 & 0.748 & 0.985 \\
+equispaced & spline & length & $\sigma$=0.5 cm & 0.0846 & 0.0964 & 1.552 & 1.997 \\
+equispaced & spline & length & $\sigma$=1.0 cm & 0.1841 & 0.1877 & 2.496 & 3.186 \\
+equispaced & barycentric & time & $\pm$0.5 min & 0.0077 & 0.0007 & 0.236 & 0.102 \\
+equispaced & barycentric & time & $\pm$1.0 min & 0.0080 & 0.0015 & 0.265 & 0.190 \\
+equispaced & barycentric & time & $\pm$2.0 min & 0.0093 & 0.0038 & 0.384 & 0.385 \\
+equispaced & barycentric & length & $\sigma$=0.2 cm & 0.0345 & 0.0429 & 0.775 & 0.948 \\
+equispaced & barycentric & length & $\sigma$=0.5 cm & 0.0851 & 0.0965 & 1.686 & 2.160 \\
+equispaced & barycentric & length & $\sigma$=1.0 cm & 0.2346 & 0.2928 & 3.746 & 5.874 \\
+equispaced & lsq & time & $\pm$0.5 min & 0.0046 & 0.0049 & 0.192 & 0.065 \\
+equispaced & lsq & time & $\pm$1.0 min & 0.0081 & 0.0097 & 0.202 & 0.125 \\
+equispaced & lsq & time & $\pm$2.0 min & 0.0152 & 0.0185 & 0.258 & 0.254 \\
+equispaced & lsq & length & $\sigma$=0.2 cm & 0.0233 & 0.0291 & 0.229 & 0.216 \\
+equispaced & lsq & length & $\sigma$=0.5 cm & 0.0536 & 0.0683 & 0.444 & 0.513 \\
+equispaced & lsq & length & $\sigma$=1.0 cm & 0.1170 & 0.1445 & 0.941 & 1.175 \\
+chebyshev & spline & time & $\pm$0.5 min & 0.0523 & 0.0020 & 0.229 & 0.216 \\
+chebyshev & spline & time & $\pm$1.0 min & 0.0516 & 0.0041 & 0.455 & 0.581 \\
+chebyshev & spline & time & $\pm$2.0 min & 0.0490 & 0.0086 & 0.963 & 1.214 \\
+chebyshev & spline & length & $\sigma$=0.2 cm & 0.0517 & 0.0404 & 1.477 & 1.806 \\
+chebyshev & spline & length & $\sigma$=0.5 cm & 0.0744 & 0.0932 & 2.301 & 2.751 \\
+chebyshev & spline & length & $\sigma$=1.0 cm & 0.1561 & 0.1796 & 2.961 & 3.532 \\
+chebyshev & barycentric & time & $\pm$0.5 min & 0.0526 & 0.0026 & 0.250 & 0.293 \\
+chebyshev & barycentric & time & $\pm$1.0 min & 0.0518 & 0.0050 & 0.498 & 0.600 \\
+chebyshev & barycentric & time & $\pm$2.0 min & 0.0484 & 0.0096 & 0.944 & 1.144 \\
+chebyshev & barycentric & length & $\sigma$=0.2 cm & 0.0513 & 0.0418 & 1.192 & 1.461 \\
+chebyshev & barycentric & length & $\sigma$=0.5 cm & 0.0836 & 0.1066 & 2.254 & 2.751 \\
+chebyshev & barycentric & length & $\sigma$=1.0 cm & 0.1632 & 0.1979 & 3.158 & 3.755 \\
+chebyshev & lsq & time & $\pm$0.5 min & 0.0090 & 0.0060 & 0.366 & 0.072 \\
+chebyshev & lsq & time & $\pm$1.0 min & 0.0114 & 0.0118 & 0.359 & 0.141 \\
+chebyshev & lsq & time & $\pm$2.0 min & 0.0206 & 0.0244 & 0.377 & 0.276 \\
+chebyshev & lsq & length & $\sigma$=0.2 cm & 0.0260 & 0.0306 & 0.376 & 0.242 \\
+chebyshev & lsq & length & $\sigma$=0.5 cm & 0.0646 & 0.0802 & 0.593 & 0.615 \\
+chebyshev & lsq & length & $\sigma$=1.0 cm & 0.1326 & 0.1625 & 1.056 & 1.269 \\
+\bottomrule
+\end{longtable}\endgroup
+\paragraph{E2. Error in the measured stick height (spline)}\mbox{}\\[-6pt]
+\begingroup\scriptsize\setlength{\tabcolsep}{3pt}
+\begin{longtable}{llrr}
+\toprule
+\textbf{batch} & \textbf{height error (cm)} & \textbf{latitude} & \textbf{latitude error (\textdegree{})} \\
+\midrule\endhead
+equispaced & -2 & 42.634 & +0.917 \\
+equispaced & -1 & 42.170 & +0.453 \\
+equispaced & -0.5 & 41.939 & +0.222 \\
+equispaced & +0 & 41.709 & -0.008 \\
+equispaced & +0.5 & 41.480 & -0.237 \\
+equispaced & +1 & 41.252 & -0.465 \\
+equispaced & +2 & 40.798 & -0.919 \\
+chebyshev & -2 & 42.693 & +0.976 \\
+chebyshev & -1 & 42.229 & +0.513 \\
+chebyshev & -0.5 & 41.999 & +0.282 \\
+chebyshev & +0 & 41.769 & +0.052 \\
+chebyshev & +0.5 & 41.540 & -0.176 \\
+chebyshev & +1 & 41.313 & -0.404 \\
+chebyshev & +2 & 40.860 & -0.857 \\
+\bottomrule
+\end{longtable}\endgroup
+\paragraph{E3. Number of photos (subsets of the dense set)}\mbox{}\\[-6pt]
+\begingroup\scriptsize\setlength{\tabcolsep}{3pt}
+\begin{longtable}{llrrrr}
+\toprule
+\textbf{times} & \textbf{method} & \textbf{photos} & \textbf{interp. max err (cm)} & \textbf{abs lat err (\textdegree{})} & \textbf{abs lon err (\textdegree{})} \\
+\midrule\endhead
+equispaced & spline & 5 & 1.24 & 0.028 & 0.345 \\
+equispaced & barycentric & 5 & 0.822 & 0.0246 & 0.146 \\
+equispaced & lsq & 5 & 0.822 & 0.0246 & 0.146 \\
+equispaced & spline & 10 & 0.76 & 0.0419 & 1.51 \\
+equispaced & barycentric & 10 & 2.04 & 0.0398 & 1.46 \\
+equispaced & lsq & 10 & 0.858 & 0.0101 & 0.0535 \\
+equispaced & spline & 15 & 0.91 & 0.0191 & 1.76 \\
+equispaced & barycentric & 15 & 7.75 & 0.0215 & 2 \\
+equispaced & lsq & 15 & 0.695 & 0.00492 & 0.182 \\
+equispaced & spline & 25 & 0.748 & 0.0219 & 2.14 \\
+equispaced & barycentric & 25 & $4.12\mathrm{e}{3}$ & 25.6 & 22 \\
+equispaced & lsq & 25 & 0.664 & 0.0102 & 0.043 \\
+equispaced & spline & 37 & $1.42\mathrm{e}{-14}$ & 0.0201 & 2.69 \\
+equispaced & barycentric & 37 & 0 & 153 & 24.7 \\
+equispaced & lsq & 37 & 0.48 & 0.0133 & 0.013 \\
+chebyshev & spline & 5 & 0.73 & 0.0203 & 0.163 \\
+chebyshev & barycentric & 5 & 0.61 & 0.0159 & 0.0723 \\
+chebyshev & lsq & 5 & 0.61 & 0.0159 & 0.0723 \\
+chebyshev & spline & 10 & 0.803 & 0.0378 & 0.785 \\
+chebyshev & barycentric & 10 & 0.944 & 0.0336 & 0.862 \\
+chebyshev & lsq & 10 & 0.732 & 0.0142 & 0.311 \\
+chebyshev & spline & 15 & 0.541 & 0.00964 & 0.766 \\
+chebyshev & barycentric & 15 & 0.552 & 0.0246 & 0.573 \\
+chebyshev & lsq & 15 & 0.497 & 0.0408 & 0.119 \\
+chebyshev & spline & 23 & 0.34 & 0.0224 & 2.55 \\
+chebyshev & barycentric & 23 & 0.368 & 0.0172 & 3 \\
+chebyshev & lsq & 23 & 0.485 & 0.0215 & 0.0202 \\
+chebyshev & spline & 31 & 0.463 & 0.0222 & 2.19 \\
+chebyshev & barycentric & 31 & 0.695 & 152 & 24.6 \\
+chebyshev & lsq & 31 & 0.477 & 0.0126 & 0.00032 \\
+\bottomrule
+\end{longtable}\endgroup
+\paragraph{E4. Image quality and detector settings (equispaced batch, spline)}\mbox{}\\[-6pt]
+\begingroup\scriptsize\setlength{\tabcolsep}{3pt}
+\begin{longtable}{llrrr}
+\toprule
+\textbf{case} & \textbf{length RMS err (cm)} & \textbf{length max err (cm)} & \textbf{lat err (\textdegree{})} & \textbf{lon err (\textdegree{})} \\
+\midrule\endhead
+baseline & 0.205 & 0.488 & -0.0079 & -0.283 \\
+noise $\sigma$=0.02 & 0.205 & 0.460 & -0.0546 & +0.092 \\
+noise $\sigma$=0.05 & 0.212 & 0.436 & -0.0621 & +0.360 \\
+noise $\sigma$=0.1 & 0.218 & 0.471 & -0.1089 & +0.282 \\
+k = 2 & 16.988 & 25.081 & +0.2425 & +11.664 \\
+k = 4 & 0.204 & 0.485 & -0.0075 & -0.276 \\
+blur $\sigma$ = 0.0 & 0.330 & 0.717 & -0.1658 & +0.098 \\
+blur $\sigma$ = 2.5 & 0.165 & 0.247 & -0.0590 & -0.260 \\
+\bottomrule
+\end{longtable}\endgroup
+\paragraph{E5a. float32 vs float64 (same data)}\mbox{}\\[-6pt]
+\begingroup\scriptsize\setlength{\tabcolsep}{3pt}
+\begin{longtable}{llrrr}
+\toprule
+\textbf{batch} & \textbf{method} & \textbf{noon difference (s)} & \textbf{lat difference (\textdegree{})} & \textbf{lon difference (\textdegree{})} \\
+\midrule\endhead
+equispaced & spline & 0.006 & $1.60\mathrm{e}{-6}$ & $2.49\mathrm{e}{-5}$ \\
+equispaced & barycentric & 0.038 & $2.38\mathrm{e}{-7}$ & $1.58\mathrm{e}{-4}$ \\
+equispaced & lsq & 0.001 & $4.92\mathrm{e}{-7}$ & $4.88\mathrm{e}{-6}$ \\
+chebyshev & spline & 4.083 & $9.09\mathrm{e}{-6}$ & $1.70\mathrm{e}{-2}$ \\
+chebyshev & barycentric & 1.119 & $1.46\mathrm{e}{-7}$ & $4.66\mathrm{e}{-3}$ \\
+chebyshev & lsq & 0.001 & $6.39\mathrm{e}{-7}$ & $2.44\mathrm{e}{-6}$ \\
+\bottomrule
+\end{longtable}\endgroup
+\paragraph{E5b. Vandermonde system (equispaced nodes in time)}\mbox{}\\[-6pt]
+\begingroup\scriptsize\setlength{\tabcolsep}{3pt}
+\begin{longtable}{llrrr}
+\toprule
+\textbf{nodes} & \textbf{cond(V), raw hours} & \textbf{cond(V), scaled} & \textbf{max diff to barycentric, raw (cm)} & \textbf{scaled (cm)} \\
+\midrule\endhead
+4 & $7.75\mathrm{e}{6}$ & $8.01\mathrm{e}{0}$ & $2.42\mathrm{e}{-13}$ & $5.68\mathrm{e}{-14}$ \\
+10 & $2.02\mathrm{e}{19}$ & $4.63\mathrm{e}{3}$ & $1.72\mathrm{e}{-3}$ & $2.27\mathrm{e}{-13}$ \\
+16 & $6.04\mathrm{e}{27}$ & $3.28\mathrm{e}{6}$ & $4.94\mathrm{e}{1}$ & $6.44\mathrm{e}{-9}$ \\
+22 & $6.96\mathrm{e}{34}$ & $2.50\mathrm{e}{9}$ & $3.59\mathrm{e}{2}$ & $2.44\mathrm{e}{-6}$ \\
+30 & $1.07\mathrm{e}{43}$ & $1.84\mathrm{e}{13}$ & $1.40\mathrm{e}{5}$ & $6.54\mathrm{e}{0}$ \\
+\bottomrule
+\end{longtable}\endgroup
+\paragraph{E6. Central-difference step size (spline, equispaced batch)}\mbox{}\\[-6pt]
+\begingroup\scriptsize\setlength{\tabcolsep}{3pt}
+\begin{longtable}{llr}
+\toprule
+\textbf{h (hours)} & \textbf{derivative error at 12:00 (cm/h)} & \textbf{noon error (s)} \\
+\midrule\endhead
+$1\mathrm{e}{-1}$ & $8.68\mathrm{e}{-2}$ & 1.02 \\
+$1\mathrm{e}{-2}$ & $8.68\mathrm{e}{-4}$ & 0.0739 \\
+$1\mathrm{e}{-3}$ & $8.68\mathrm{e}{-6}$ & 0.000739 \\
+$1\mathrm{e}{-4}$ & $8.67\mathrm{e}{-8}$ & $7.38\mathrm{e}{-6}$ \\
+$1\mathrm{e}{-5}$ & $4.21\mathrm{e}{-10}$ & $3.28\mathrm{e}{-8}$ \\
+$1\mathrm{e}{-6}$ & $1.17\mathrm{e}{-8}$ & $7.2\mathrm{e}{-7}$ \\
+$1\mathrm{e}{-7}$ & $6.14\mathrm{e}{-8}$ & $1.39\mathrm{e}{-5}$ \\
+$1\mathrm{e}{-8}$ & $1.08\mathrm{e}{-6}$ & 0.00019 \\
+$1\mathrm{e}{-9}$ & $3.19\mathrm{e}{-6}$ & 0.000322 \\
+$1\mathrm{e}{-10}$ & $1.81\mathrm{e}{-5}$ & 0.000893 \\
+$1\mathrm{e}{-11}$ & $2.66\mathrm{e}{-4}$ & 0.2 \\
+$1\mathrm{e}{-12}$ & $5.95\mathrm{e}{-3}$ & 0.303 \\
+$1\mathrm{e}{-13}$ & $4.86\mathrm{e}{-2}$ & 1.02 \\
+\bottomrule
+\end{longtable}\endgroup
+\paragraph{E7. Least-squares degree: error without noise, and spread with length noise $\sigma$ = 0.5 cm (200 trials)}\mbox{}\\[-6pt]
+\begingroup\scriptsize\setlength{\tabcolsep}{3pt}
+\begin{longtable}{llrrrrr}
+\toprule
+\textbf{batch} & \textbf{method} & \textbf{lat err, no noise (\textdegree{})} & \textbf{lon err, no noise (\textdegree{})} & \textbf{std lat (\textdegree{})} & \textbf{std lon (\textdegree{})} & \textbf{RMS lon err (\textdegree{})} \\
+\midrule\endhead
+equispaced & lsq, degree 2 & -0.0610 & +0.005 & 0.0571 & 0.172 & 0.172 \\
+equispaced & lsq, degree 3 & -0.0457 & -0.446 & 0.0528 & 0.422 & 0.651 \\
+equispaced & lsq, degree 4 & +0.0025 & -0.187 & 0.0709 & 0.565 & 0.580 \\
+equispaced & lsq, degree 5 & +0.0035 & -0.219 & 0.0685 & 0.784 & 0.832 \\
+equispaced & lsq, degree 6 & -0.0215 & -0.538 & 0.0775 & 1.007 & 1.064 \\
+equispaced & lsq, degree 7 & -0.0107 & -0.927 & 0.0860 & 1.350 & 1.732 \\
+equispaced & lsq, degree 8 & +0.0049 & -0.548 & 0.0841 & 1.907 & 1.927 \\
+equispaced & spline & -0.0079 & -0.283 & 0.1024 & 2.085 & 2.113 \\
+equispaced & barycentric & -0.0076 & -0.245 & 0.0999 & 2.136 & 2.154 \\
+chebyshev & lsq, degree 2 & -0.0562 & +0.138 & 0.0584 & 0.171 & 0.225 \\
+chebyshev & lsq, degree 3 & -0.0500 & -0.018 & 0.0633 & 0.417 & 0.420 \\
+chebyshev & lsq, degree 4 & +0.0086 & +0.365 & 0.0740 & 0.708 & 0.808 \\
+chebyshev & lsq, degree 5 & +0.0129 & +0.267 & 0.0799 & 0.935 & 0.981 \\
+chebyshev & lsq, degree 6 & +0.0136 & +0.281 & 0.0903 & 1.326 & 1.421 \\
+chebyshev & lsq, degree 7 & +0.0092 & +0.366 & 0.0985 & 1.456 & 1.475 \\
+chebyshev & lsq, degree 8 & +0.0157 & +0.707 & 0.0949 & 1.958 & 2.054 \\
+chebyshev & spline & +0.0524 & -0.206 & 0.1013 & 2.888 & 2.977 \\
+chebyshev & barycentric & +0.0529 & +0.074 & 0.0982 & 2.633 & 2.664 \\
+\bottomrule
+\end{longtable}\endgroup
+
+%======================================================================
+\section{Photo-taking protocol and calibration (real photos)}\label{sec:protocol}
+\begin{enumerate}
+\item \textbf{Stick:} straight, about 50\,cm tall and 2--4\,cm thick (a broom handle works). Stand it
+exactly vertical on flat, plain, light ground. Measure its height above the ground and its radius.
+\item \textbf{Phone:} fixed above the stick, pointing straight down, never moved during the session. The
+whole shadow must stay in the frame: in late November it is about 1.9 to 2.3 times the stick's height
+and swings from north-west to north-east.
+\item \textbf{Ruler:} a ruler or tape measure lies flat on the ground in the frame, for the scale.
+\item \textbf{Times:} from 11:30 to 14:30 (solar noon in Tbilisi is about 12:47 in late November).
+Easiest: one photo every 5 minutes (the dense set); the two batches are then subsets. Schedules with 10
+photos: equispaced 11:30, 11:50, 12:10, 12:30, 12:50, 13:10, 13:30, 13:50, 14:10, 14:30; Chebyshev
+11:31, 11:40, 11:56, 12:19, 12:46, 13:14, 13:41, 14:04, 14:20, 14:29.
+\item \textbf{Files:} photos go in \texttt{data/real/equispaced/}, \texttt{data/real/chebyshev/} (and
+\texttt{data/real/dense/}). Times are read from the EXIF tag; if it is missing, a \texttt{times.csv}
+with columns \texttt{filename,time} is added to the folder.
+\end{enumerate}
+\textbf{Calibration} (once): \texttt{python code/calibrate.py data/real/equispaced/<photo>.jpg} opens a
+photo; click the stick's centre, then two marks on the ruler, and type their distance in cm. This writes
+\texttt{base\_px} and \texttt{cm\_per\_px} into \texttt{data/real/config.json}. Then set
+\texttt{stick\_height\_cm}, \texttt{stick\_radius\_cm}, \texttt{date}, \texttt{utc\_offset} (4 for
+Georgia) and the reference position \texttt{true\_lat}, \texttt{true\_lon}, and run
+\texttt{python code/run\_all.py --data data/real}.
+
+%======================================================================
+\section{The simulated data}\label{sec:data}
+No real photos were taken, because the sky over Tbilisi stayed cloudy. \texttt{code/make\_synthetic.py}
+renders top-down $1600\times1200$ JPEG photos (quality 90) of a 50\,cm stick with radius 1.5\,cm at
+$41.7167\dg$\,N, $44.7833\dg$\,E (UTC+4), at 0.12\,cm per pixel, with the stick base at pixel (800, 1120).
+For each photo time the true shadow length and direction come from the forward model
+(\texttt{astro.shadow\_of\_stick}). The rendering:
+\begin{itemize}
+\item \textbf{Ground:} a beige base colour with two layers of smooth random texture (bilinearly upsampled
+random grids at 90 and 18\,px) and elliptical darker stains.
+\item \textbf{Shadow:} a band of half-width $r$ around the shadow segment, with a soft edge (penumbra)
+whose width grows with the distance from the stick ($0.5+0.012\,s$\,cm), darkening the ground by a
+factor \emph{darkness}; the stick itself appears as a brown disc.
+\item \textbf{Photo effects:} a global brightness change (\emph{light}), Gaussian sensor noise, camera
+shake (random shift of the stick base) and an error in the recorded photo time.
+\end{itemize}
+\begin{center}\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+Parameter & \texttt{synthetic} & \texttt{simulated\_field} \\
+\midrule
+Purpose & check that the method is correct & stand-in for real photos \\
+Date & 2026-11-25 & 2026-12-01 \\
+Random seed & 2026 & 1201 \\
+Sensor noise $\sigma$ (0--1 scale) & 0.012 & 0.03 \\
+Global brightness change ($\sigma$) & 0.03 & 0.06 \\
+Shadow darkness & 0.55 (constant) & uniform in [0.35, 0.55] (thin clouds) \\
+Ground texture amplitude; stains & 1.0; 4 & 1.8; 8 \\
+Camera shake & none & up to $\pm2$\,px \\
+Recorded photo times & exact & up to $\pm30$\,s human error \\
+\bottomrule
+\end{tabular}
+\end{center}
+Each set has three batches: \texttt{equispaced} (10 photos, 11:30 to 14:30), \texttt{chebyshev} (10
+photos at Chebyshev times on the same window) and \texttt{dense} (37 photos, every 5 minutes). Each
+folder holds \texttt{times.csv} (the recorded times) and \texttt{truth.csv} (the true lengths, used only
+to measure errors).
+
+%======================================================================
+\section{Figures for the second data set}\label{sec:figs}
+The main report shows the detection and the shadow curves for \texttt{simulated\_field} and the
+sensitivity figures for \texttt{synthetic}. The complementary figures are below.
+
+\begin{figure}[htbp]\centering\includegraphics[width=\textwidth]{synthetic/fig_detection.png}\caption{Detection on a \texttt{synthetic} photo.}\end{figure}
+\begin{figure}[htbp]\centering\includegraphics[width=0.9\textwidth]{synthetic/fig_curves.png}\caption{\texttt{synthetic}: shadow length and derivative, equispaced (left) and Chebyshev (right).}\end{figure}
+\begin{figure}[htbp]\centering\includegraphics[width=0.6\textwidth]{simulated_field/fig_e1_noise.png}\caption{E1, \texttt{simulated\_field}: spread of the longitude vs length noise.}\end{figure}
+\begin{figure}[htbp]\centering\includegraphics[width=0.9\textwidth]{simulated_field/fig_e3_count.png}\caption{E3, \texttt{simulated\_field}: interpolation and longitude error vs number of photos.}\end{figure}
+\begin{figure}[htbp]\centering\includegraphics[width=0.9\textwidth]{simulated_field/fig_e5_vandermonde.png}\caption{E5b, \texttt{simulated\_field}: Vandermonde conditioning.}\end{figure}
+\begin{figure}[htbp]\centering\includegraphics[width=0.6\textwidth]{simulated_field/fig_e6_step.png}\caption{E6, \texttt{simulated\_field}: central-difference step size.}\end{figure}
+\begin{figure}[htbp]\centering\includegraphics[width=0.6\textwidth]{simulated_field/fig_e7_degree.png}\caption{E7, \texttt{simulated\_field}: least-squares degree.}\end{figure}
+
+%======================================================================
+\section{Reproducibility}\label{sec:repro}
+\begin{itemize}
+\item Environment: Python 3.14.6, numpy 2.5.5, Pillow 13.0.0, matplotlib 3.11.2 (any Python $\ge$ 3.10
+with these packages should work), on an Apple M2 Pro laptop with 16\,GB RAM.
+\item Commands:\\ \texttt{python code/run\_all.py}\\ \texttt{python code/run\_all.py --data data/simulated\_field}\\
+Measured total run time for both: 145\,s (about 2.5 minutes; the very first run took 168\,s because matplotlib builds its font cache once).
+\item All random numbers use fixed seeds. Three consecutive runs gave byte-identical
+\texttt{estimates.csv}, \texttt{lengths\_*.csv}, \texttt{summary.md} and \texttt{sensitivity.md}.
+\item On a different computer the round-off-dominated cells of E5 (float32 differences, the condition
+numbers above $1/\varepsilon$ and the errors of ill-conditioned Vandermonde solves) can differ, because
+they depend on the linear-algebra library; this is itself the point of E5. A set of results shipped
+with the code before this run differed from ours only in these cells and, in \texttt{estimates.csv}, by a
+relative difference of at most $3\times10^{-9}$.
+\end{itemize}
+\end{document}

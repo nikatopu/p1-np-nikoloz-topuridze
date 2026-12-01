@@ -1,0 +1,1 @@
+Put the dense photos here (JPG). Times come from EXIF, or from times.csv (filename,time).

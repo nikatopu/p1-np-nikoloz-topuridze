@@ -1,0 +1,329 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern,microtype,textcomp}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx,booktabs,array}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage[compact]{titlesec}
+\usepackage{enumitem}
+\usepackage[section]{placeins}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{../results/}}
+\setlist{nosep,leftmargin=*}
+\pagenumbering{arabic}
+\newcommand{\dg}{{}^\circ}
+\newcommand{\supp}[1]{Supplementary, Section~#1}
+
+\title{\vspace{-1.5cm}Estimating Solar Noon, Latitude and Longitude of Tbilisi\\ from a Stick's Shadow}
+\author{Nikoloz Topuridze\\ Numerical Programming, Project 1, Kutaisi International University\\
+\footnotesize Repository: \url{https://github.com/nikatopu/p1-np-nikoloz-topuridze} (tag \texttt{submission-2026-12-01})}
+\date{01.12.2026}
+
+\begin{document}
+\maketitle
+\vspace{-0.6cm}
+\begin{abstract}
+\noindent A vertical stick and a camera are enough to find where you are, as Eratosthenes did with
+shadows. We measure the shadow length in photos (k-means clustering, Sobel edge detection, bilinear
+interpolation), model length over time (cubic spline, barycentric Lagrange polynomial, least squares),
+find solar noon where the derivative is zero, and convert the shortest shadow and the time of noon into
+latitude and longitude. \textbf{All photos are simulated} from the true sun position over Tbilisi,
+because the sky stayed cloudy; the same code runs unchanged on real photos in \texttt{data/real/}.
+With 10 photos the latitude error is at most $0.054\dg$; longitude is much harder (errors up to
+$0.399\dg$), because the shadow curve is flat at noon. Full tables, derivations and the photo protocol
+are in the supplementary document (\texttt{p1\_np\_topuridze\_nikoloz\_supplementary.pdf}).
+\end{abstract}
+
+\section{Problem and motivation}
+At solar noon the sun is highest, so a vertical stick casts its shortest shadow. The length of that
+shadow gives the sun's elevation, and with the date this gives the \textbf{latitude}. The clock time of
+solar noon, compared with noon at Greenwich, gives the \textbf{longitude}. The goal is to estimate solar
+noon, latitude and longitude of Tbilisi ($41.7167\dg$\,N, $44.7833\dg$\,E) from a series of photos,
+with quantified errors. The problem is a good numerical test: the data are noisy images, the quantity of
+interest is the minimum of a function known only at a few points, and that minimum is very flat.
+
+\section{Model}
+\textbf{Shadow length.} A stick of height $H$ under a sun at elevation $h$ casts a shadow of length
+$L = H/\tan h$. A stick of radius $r$ casts a shadow whose tip lies $r$ beyond the shadow of its centre
+line, so $r$ is subtracted from every measured length (\emph{stick-radius correction}).
+
+\textbf{Latitude.} At solar noon $h = 90\dg - \varphi + \delta$, so
+\begin{equation}
+\varphi = 90\dg - \arctan(H/L_{\min}) + \delta, \label{eq:lat}
+\end{equation}
+where the declination $\delta$ comes from Spencer's Fourier series \cite{spencer,noaa}. Derivations of
+both formulas: \supp{1}.
+
+\textbf{Longitude.} At solar noon the true solar time is 12:00 (720\,min). With the clock time $t$ of
+noon (hours), the equation of time EoT (minutes, Spencer) and the UTC offset (4\,h in Georgia):
+\begin{equation}
+\lambda = \bigl(720 - 60\,t_{\text{noon}} - \text{EoT} + 60\cdot\text{UTC}_{\text{offset}}\bigr)/4 . \label{eq:lon}
+\end{equation}
+One second of error in $t_{\text{noon}}$ gives $1/240\dg$ of error in $\lambda$.
+
+\textbf{Why longitude is hard.} Near noon $L(t)\approx L_{\min} + \tfrac12 L''(t-t_{\text{noon}})^2$.
+A length error $\Delta L$ changes $L_{\min}$, and hence $\varphi$, only by $\Delta L$. But the curve is
+flat, so the \emph{position} of the minimum is set by the small slopes on both sides; a small error in
+those slopes moves $t_{\text{noon}}$ by many seconds. Latitude depends on a value, longitude on the
+location of a flat minimum.
+
+\section{Numerical methods, and why each one}
+\textbf{Shadow detection} (\texttt{imageproc.py}). Each $1600\times1200$ photo is averaged down to
+$800\times600$ and blurred (Gaussian, $\sigma=1$\,px). \emph{k-means} (Lloyd's algorithm, k-means++
+start \cite{kpp}, squared Euclidean norm on RGB, $k=3$, 20\,000 sampled pixels) separates the colours; the darkest
+cluster is the shadow. A breadth-first search keeps the shadow region connected to the stick base; its
+far end gives the shadow axis. The \emph{Sobel} gradient magnitude is sampled along the axis by
+\emph{bilinear interpolation} (step 0.1\,px, averaged over 7 parallel lines); the shadow tip is the edge
+peak, refined to sub-pixel accuracy by a parabola through the three samples around the peak.
+
+\textbf{Shadow length over time} (\texttt{interp.py}). From 10 $(t_i,L_i)$ pairs we build:
+(i)~a \emph{natural cubic spline}, whose tridiagonal system for the second derivatives is solved by the
+Thomas algorithm in $O(n)$; (ii)~the \emph{barycentric Lagrange polynomial} (second form, nodes scaled to
+$[-1,1]$) \cite{berrut}; (iii)~a \emph{least-squares polynomial} of degree 4 (times scaled to $[-1,1]$,
+solved by QR, not by the normal equations, which would square the condition number). Interpolants pass
+through every noisy point; least squares averages the noise out.
+
+\textbf{Solar noon} is the zero of $L'(t)$: the exact derivative for the spline and the least-squares
+polynomial, a central difference ($h=10^{-4}$\,h) for the barycentric form. The minimum is bracketed on
+a 4000-point grid and refined by 80 bisection steps on the sign of $L'$.
+
+\textbf{Photo times.} Equispaced: 10 photos from 11:30 to 14:30. Chebyshev:
+$t_j = \tfrac{a+b}2 + \tfrac{b-a}2\cos\tfrac{(2j+1)\pi}{2n}$, $j=0,\dots,9$, which cluster at the ends of
+the window and suppress the Runge oscillation of high-degree interpolation \cite{notes}.
+
+\begin{table}[h]
+\centering\small
+\caption{Course requirements and where they are used.}\label{tab:req}
+\begin{tabular}{@{}l p{10.9cm}@{}}
+\toprule
+Requirement & Method in this project \\
+\midrule
+Clustering & k-means with k-means++ start: shadow vs ground (\texttt{imageproc.kmeans}) \\
+Edge detection & Sobel gradient magnitude; edge peak = shadow tip (\texttt{imageproc.sobel}) \\
+Interpolation & natural cubic spline (Thomas), barycentric Lagrange, bilinear sub-pixel sampling \\
+Norms & squared Euclidean distance in k-means; max ($L_\infty$) and RMS ($L_2$) errors \\
+Numerical differentiation & spline derivative, central differences, step-size study (E6) \\
+Approximation of data & least-squares polynomial by QR; degree study (E7) \\
+Floating-point stability & float32 vs float64, Vandermonde conditioning vs barycentric form (E5) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Data}
+No real photos could be taken (cloudy sky), so the photos are \textbf{simulated} by
+\texttt{make\_synthetic.py} from the true sun position (Spencer formulas) for a 50\,cm stick of radius
+1.5\,cm at $41.7167\dg$\,N, $44.7833\dg$\,E, seen from above at 0.12\,cm per pixel. The true shadow
+lengths are therefore known. Two sets with fixed random seeds:
+
+\begin{table}[h]
+\centering\small
+\caption{The two simulated data sets (details: \supp{4}).}\label{tab:data}
+\footnotesize
+\begin{tabular}{@{}lll@{}}
+\toprule
+ & \texttt{synthetic} & \texttt{simulated\_field} \\
+\midrule
+Purpose & check that the method is correct & stand-in for real photos \\
+Date & 2026-11-25 & 2026-12-01 \\
+Sensor noise ($\sigma$, 0--1 scale) & 0.012 & 0.03 \\
+Ground; shadow darkness & light texture, 4 stains; constant & rougher, 8 stains; varies (thin clouds) \\
+Camera shake; recorded times & none; exact & up to $\pm2$\,px; up to $\pm30$\,s human error \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\noindent Each set has three batches: \emph{equispaced} (10 photos), \emph{Chebyshev} (10 photos) and a
+\emph{dense} reference (37 photos, every 5 minutes from 11:30 to 14:30), used to measure interpolation
+errors.
+
+\section{Results}
+Figure~\ref{fig:det} shows the detector on a field photo: k-means isolates the shadow (and some dark
+ground patches, removed by the connectivity step), Sobel marks its outline, and the edge profile along
+the axis has a clear peak at the tip.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{simulated_field/fig_detection.png}
+\caption{Detection on a \texttt{simulated\_field} photo: photo, k-means labels, Sobel magnitude, shadow
+region and tip, edge strength along the shadow axis (red: sub-pixel tip).}\label{fig:det}
+\end{figure}
+
+\textbf{Measurement error} against the true lengths: RMS 0.150, 0.141, 0.121\,cm and max at most
+0.246\,cm on \texttt{synthetic} (equispaced, Chebyshev, dense); RMS 0.205, 0.196, 0.237\,cm and max at
+most 0.590\,cm on \texttt{simulated\_field} (one photo pixel is 0.12\,cm). Latitude follows the
+error in $L_{\min}$: on \texttt{synthetic}, equispaced photos give $L_{\min}=95.454$\,cm instead of the
+true 95.2346\,cm, hence the $+0.054\dg$ latitude error.
+
+\begin{table}[h]
+\centering\footnotesize
+\setlength{\tabcolsep}{3.6pt}
+\caption{Estimates (errors = estimate $-$ truth, degrees). ``True'' is the exact shortest shadow of the
+model (\texttt{model\_check.md}). Full tables: \supp{2}.}\label{tab:res}
+\begin{tabular}{@{}ll rrrr rrrr@{}}
+\toprule
+ & & \multicolumn{4}{c}{\texttt{synthetic} (25 Nov)} & \multicolumn{4}{c}{\texttt{simulated\_field} (1 Dec)} \\
+\cmidrule(lr){3-6}\cmidrule(l){7-10}
+batch & method & noon & $L_{\min}$ (cm) & lat err & lon err & noon & $L_{\min}$ (cm) & lat err & lon err \\
+\midrule
+equispaced & spline      & 12:48:30 & 95.454 & $+0.054$ & $-0.094$ & 12:51:14 & 99.756 & $-0.008$ & $-0.283$ \\
+           & barycentric & 12:48:04 & 95.452 & $+0.054$ & $+0.016$ & 12:51:05 & 99.757 & $-0.008$ & $-0.245$ \\
+           & least sq.   & 12:48:51 & 95.420 & $+0.046$ & $-0.182$ & 12:50:52 & 99.801 & $+0.003$ & $-0.187$ \\
+Chebyshev  & spline      & 12:47:12 & 95.227 & $-0.002$ & $+0.229$ & 12:50:56 & 100.018 & $+0.052$ & $-0.206$ \\
+           & barycentric & 12:46:31 & 95.230 & $-0.001$ & $+0.399$ & 12:49:49 & 100.020 & $+0.053$ & $+0.073$ \\
+           & least sq.   & 12:48:19 & 95.302 & $+0.017$ & $-0.049$ & 12:48:39 & 99.826 & $+0.009$ & $+0.365$ \\
+dense (37) & spline      & 12:52:15 & 95.225 & $-0.003$ & $-1.031$ & 13:00:52 & 99.882 & $+0.020$ & $-2.689$ \\
+           & barycentric & \multicolumn{4}{c}{fails: $L_{\min}=-3392733.570$ (Runge)} & \multicolumn{4}{c}{fails: $L_{\min}=-1212790.639$ (Runge)} \\
+           & least sq.   & 12:48:13 & 95.275 & $+0.010$ & $-0.023$ & 12:50:10 & 99.847 & $+0.013$ & $-0.013$ \\
+\midrule
+true       &             & 12:47:57.545 & 95.2346 & & & 12:49:58.691 & 99.7897 & & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:res} is the main result. With 10 photos every latitude error is at most $0.054\dg$,
+while longitude errors range from $0.016\dg$ to $0.399\dg$. Chebyshev times reduce the interpolation
+error against the dense set: the barycentric polynomial's maximum error falls from 0.802 to 0.255\,cm
+(\texttt{synthetic}) and from 1.908 to 0.609\,cm (\texttt{simulated\_field}). With all 37 dense photos,
+interpolation fails in two ways: the degree-36 polynomial oscillates wildly (Runge), and the spline
+passes through every noisy point, so its derivative wobbles and noon is off by minutes (longitude error
+$-1.031\dg$ and $-2.689\dg$). Least squares on the same 37 photos gives the best estimates of all.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.92\textwidth]{simulated_field/fig_curves.png}
+\caption{\texttt{simulated\_field}: shadow length (top) and its derivative (bottom) for the equispaced
+(left) and Chebyshev (right) photos. Solar noon is where the derivative crosses zero (dashed lines).
+Note the barycentric polynomial's oscillation at the ends of the equispaced window.}\label{fig:curves}
+\end{figure}
+
+\section{Error and sensitivity analysis}
+Seven experiments (\texttt{sensitivity.py}) perturb the data, a parameter or the precision and measure
+the change against the known answer. Sensitivity figures use the \texttt{synthetic} set; all tables
+for both sets are in \supp{2}.
+
+\textbf{E1, E2: latitude vs longitude.} Monte Carlo with 300 trials per case. With Gaussian length noise
+$\sigma=0.5$\,cm on the equispaced photos the standard deviation of latitude is $0.1029\dg$ (spline) and
+$0.0719\dg$ (least squares), but that of longitude is $2.156\dg$ and $0.582\dg$ (Fig.~\ref{fig:e1e7},
+left). Random time errors of $\pm1$\,min barely affect latitude (std $0.0012\dg$, spline) and give a
+longitude std of $0.175\dg$. A wrong stick height is a systematic error in latitude: measuring $H$ 1\,cm
+too short gives a latitude error of $+0.527\dg$ (equispaced) instead of $+0.054\dg$ (E2). So $H$ must be
+measured to a few millimetres.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.49\textwidth]{synthetic/fig_e1_noise.png}\hfill
+\includegraphics[width=0.49\textwidth]{synthetic/fig_e7_degree.png}
+\caption{Left (E1): spread of the longitude estimate grows linearly with length noise; least squares is
+several times less sensitive than interpolation. Right (E7): RMS longitude error under noise
+$\sigma=0.5$\,cm vs least-squares degree; dashed: spline.}\label{fig:e1e7}
+\end{figure}
+
+\textbf{E3: equispaced vs Chebyshev, and Runge.} Subsets of the dense photos (Fig.~\ref{fig:e3}). For the
+barycentric polynomial on equispaced times the maximum interpolation error grows from 0.27\,cm
+(5 photos) to 1.3 (10), 3.63 (15) and $3.33\times10^{3}$\,cm (25): the Runge phenomenon. On Chebyshev
+times it is 0.238, 0.22, 0.309 and 0.181\,cm for 5, 10, 15 and 23 photos. At 29 photos it breaks again (latitude
+error $146\dg$), because the Chebyshev times are rounded to the 5-minute grid and are no longer
+Chebyshev nodes. The spline and least squares stay at or below 0.603\,cm for every count.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.9\textwidth]{synthetic/fig_e3_count.png}
+\caption{E3 (\texttt{synthetic}): maximum interpolation error (left) and longitude error (right) vs the
+number of photos. At 37 photos all dense points are nodes, so the interpolation error is zero there.}\label{fig:e3}
+\end{figure}
+
+\textbf{E4: image noise and k-means.} Extra noise up to $\sigma=0.05$ raises the length RMS error only from
+0.150 to 0.192\,cm (\texttt{synthetic}). The detector needs $k=3$ in realistic images: on
+\texttt{simulated\_field}, $k=2$ merges the shadow with dark ground (RMS error 16.988\,cm, longitude error
+$+11.664\dg$), while $k=4$ gives 0.204\,cm, like $k=3$ (0.205\,cm). Without pre-blur the RMS error grows to
+0.370\,cm (\texttt{synthetic}) and 0.330\,cm (\texttt{simulated\_field}).
+
+\textbf{E5: floating point.} Running the estimators in float32 changes latitude by at most
+$9.85\times10^{-6}\dg$. Noon changes by at most 0.011\,s in 8 of 12 cases. In the other four
+(1.070 to 4.083\,s) the float32 values near the flat minimum are equal to rounding precision, so the grid
+search picks a slightly wrong point and the bisection bracket falls back to it: a flat minimum cannot be
+located by comparing function values. The Vandermonde matrix in raw hours is hopeless (Fig.~\ref{fig:e6}, top): cond$(V)=7.52\times10^{19}$ for 10
+nodes, beyond $1/\varepsilon\approx4.5\times10^{15}$, and its polynomial differs from the barycentric one by
+$2.06\times10^{-3}$\,cm (10 nodes) and $1.83\times10^{4}$\,cm (30 nodes). Scaling time to $[-1,1]$ gives
+cond$(V)=4.63\times10^{3}$ for 10 nodes. The barycentric form avoids $V$ entirely.
+
+\textbf{E6: step size.} The central-difference error at 12:00 falls as $O(h^2)$ from
+$8.50\times10^{-3}$ ($h=10^{-1}$\,h) to $3.54\times10^{-11}$\,cm/h at $h=10^{-5}$\,h, then rises
+again as round-off $O(\varepsilon/h)$ takes over, to $1.75\times10^{-2}$ at $h=10^{-13}$ (Fig.~\ref{fig:e6}, bottom).
+The step $h=10^{-4}$ used for the barycentric derivative is near the optimum (noon error
+$4.41\times10^{-6}$\,s).
+
+\textbf{E7: least-squares degree (bias vs variance).} With noise $\sigma=0.5$\,cm (200 trials,
+equispaced) the RMS longitude error rises with the degree: 0.216 (degree 2), 0.644 (degree 4), 2.041
+(degree 8), against 2.259 for the spline (Fig.~\ref{fig:e1e7}, right). Low degree means low variance but
+more bias: without added noise, degree 2 gives a negative latitude error in all four cases ($-0.0284\dg$
+to $-0.0610\dg$), because a parabola cannot follow the shape of the shadow curve over 3 hours and its
+minimum is too low.
+Degree 4 is the compromise used in the pipeline.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.85\textwidth]{synthetic/fig_e5_vandermonde.png}\\[2pt]
+\includegraphics[width=0.5\textwidth]{synthetic/fig_e6_step.png}
+\caption{Top (E5b): condition number of the Vandermonde matrix and its error against the barycentric
+form, raw hours vs time scaled to $[-1,1]$. Bottom (E6): central-difference error vs step $h$, the
+U-curve of truncation vs round-off.}\label{fig:e6}
+\end{figure}
+
+\section{Conclusions and limitations}
+\begin{itemize}
+\item The pipeline recovers latitude to within $0.054\dg$ from 10 simulated photos; longitude is much less
+accurate (errors up to $0.399\dg$) because solar noon is the location of a flat minimum.
+\item Least squares is the most robust way to find noon (E1, E7); interpolation of noisy data, especially
+with many points, gives a wobbling derivative. Chebyshev times reduce polynomial interpolation error and
+delay the Runge phenomenon (E3).
+\item The model itself has a small longitude bias: the declination changes during the day
+($-0.00837\dg$ per hour on 25 Nov), so the shortest shadow is 9.73\,s before hour angle 0, giving
+$+0.0405\dg$ (25 Nov) and $+0.0330\dg$ (1 Dec) even with perfect data; latitude is recovered to
+$1.1\times10^{-5}\dg$ (\texttt{model\_check.md}).
+\item \textbf{Limitations:} all data are simulated, so real photos (uneven ground, a leaning stick,
+penumbra, a moving phone) will give larger errors; the stick height must be measured to millimetres (E2);
+the method assumes the northern hemisphere with the sun to the south. A protocol for taking real
+photos and calibrating the camera is in \supp{3}.
+\end{itemize}
+
+\section{AI Usage and Transparency}
+\textbf{Tools.} Claude (Anthropic) in the claude.ai chat, and Claude Code (an AI coding agent).
+
+\textbf{AI-assisted tasks.} Choosing the topic; the theory explanations; generating all the Python code
+(k-means, Sobel, spline, barycentric, least squares, astronomy formulas, the simulation, the sensitivity
+experiments); generating the simulated photos; writing the README, report, slides and supplementary
+document.
+
+\textbf{How I reviewed and validated it.} The code was tested on simulated data with a known true answer:
+from the exact shadow curve the inverse formulas recover the latitude to $1.1\times10^{-5}\dg$. The results
+match course theory (Runge phenomenon, Chebyshev nodes, Vandermonde conditioning, the step-size U-curve).
+All seeds are fixed, and repeated runs give byte-identical results. I read the code to understand it, ran
+the code myself, and checked the methods and results against the lecture notes.
+
+\textbf{Limitations and risks.} Formula coefficients could be hallucinated; the Spencer coefficients were
+checked by the inverse test above. Simulated data can be too optimistic compared with real photos. The
+agent might misread results, so every number in this report was checked against the result files.
+
+\section*{Declaration}
+I declare that I have read and understand all the material I have submitted, including any supplementary
+documents.
+
+\smallskip\noindent Nikoloz Topuridze, 01.12.2026
+
+\begin{thebibliography}{9}\small
+\bibitem{spencer} J.\,W. Spencer, Fourier series representation of the position of the sun,
+\emph{Search} 2(5), 172, 1971.
+\bibitem{noaa} NOAA Global Monitoring Laboratory, General Solar Position Calculations (solar position
+formulas based on Spencer, 1971).
+\bibitem{berrut} J.-P. Berrut and L.\,N. Trefethen, Barycentric Lagrange interpolation,
+\emph{SIAM Review} 46(3), 501--517, 2004.
+\bibitem{kpp} D. Arthur and S. Vassilvitskii, k-means++: the advantages of careful seeding,
+\emph{Proc.\ SODA}, 1027--1035, 2007.
+\bibitem{notes} Numerical Programming lecture notes, Kutaisi International University, Fall 2026:
+interpolation (Lagrange, barycentric form, cubic splines), Chebyshev nodes, clustering, edge detection,
+floating-point arithmetic, numerical differentiation.
+\end{thebibliography}
+\end{document}

@@ -1,0 +1,195 @@
+\documentclass[aspectratio=169,11pt]{beamer}
+\usetheme{default}
+\usecolortheme{seahorse}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{footline}{\hfill\scriptsize\insertframenumber\,/\,\inserttotalframenumber\hspace{1em}\vspace{0.6em}}
+\setbeamerfont{frametitle}{size=\large,series=\bfseries}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern,textcomp,booktabs,amsmath}
+\graphicspath{{../results/}}
+\newcommand{\dg}{{}^\circ}
+
+\title{Estimating Solar Noon, Latitude and Longitude of Tbilisi from a Stick's Shadow}
+\author{Nikoloz Topuridze}
+\institute{Numerical Programming, Project 1 \\ Kutaisi International University}
+\date{01.12.2026}
+
+\begin{document}
+
+% ---------------------------------------------------------------- 1
+\begin{frame}
+\titlepage
+\centering\footnotesize Code, data and results: \texttt{github.com/nikatopu/p1-np-nikoloz-topuridze}\\[2pt]
+\textbf{All photos are simulated} from the true sun position (cloudy sky); the same code runs on real photos.
+\end{frame}
+% NOTES (slide 1, ~0:30): Idea in one sentence: a stick and a phone are enough to find where you are,
+% like Eratosthenes. Say right away that all photos are simulated because the sky was cloudy,
+% and that the simulation gives a known true answer, which is what the error analysis needs.
+
+% ---------------------------------------------------------------- 2
+\begin{frame}{Problem and model}
+\begin{columns}[T]
+\column{0.52\textwidth}
+\begin{itemize}
+\item Shadow of a stick of height $H$: \ $L = H/\tan h$\\ (minus the stick radius $r$)
+\item Shortest shadow at solar noon:\\
+$\varphi = 90\dg - \arctan(H/L_{\min}) + \delta$
+\item Time of solar noon $\Rightarrow$ longitude:\\
+$\lambda = (720 - 60\,t_{\text{noon}} - \text{EoT} + 60\cdot 4)/4$
+\item $\delta$, EoT from Spencer (1971)
+\end{itemize}
+\column{0.46\textwidth}
+\begin{block}{Why longitude is hard}
+$L(t)$ is \textbf{flat} at noon: an error in $L$ barely changes $L_{\min}$ (latitude), but moves
+the \emph{position} of the minimum a lot.\\[3pt]
+1\,s of noon error $= 1/240\dg$ of longitude.
+\end{block}
+\end{columns}
+\end{frame}
+% NOTES (slide 2, ~1:30): Latitude depends on a VALUE (the shortest length), longitude on the LOCATION
+% of a flat minimum. Near noon L(t) ~ Lmin + 1/2 L'' (t - t0)^2, so a slope error eta moves the zero
+% of L' by eta / L'', and L'' is small. Stick-radius correction: the tip of the shadow is the shadow of
+% the top disc's far edge, one radius beyond the centre line, so we subtract r.
+
+% ---------------------------------------------------------------- 3
+\begin{frame}{Pipeline}
+\centering
+\begin{tabular}{@{}c@{\ $\to$\ }c@{\ $\to$\ }c@{\ $\to$\ }c@{}}
+\fbox{\parbox{2.6cm}{\centering\small photo\\ (time from EXIF\\ or times.csv)}} &
+\fbox{\parbox{2.6cm}{\centering\small \textbf{k-means}\\ (k-means++, $k=3$)\\ darkest cluster}} &
+\fbox{\parbox{2.6cm}{\centering\small \textbf{Sobel} edges\\ + \textbf{bilinear} sampling\\ sub-pixel tip}} &
+\fbox{\parbox{2.6cm}{\centering\small length $L_i$\\ minus radius $r$}}
+\end{tabular}\\[10pt]
+$\downarrow$\\[4pt]
+\begin{tabular}{@{}c@{\ $\to$\ }c@{\ $\to$\ }c@{}}
+\fbox{\parbox{3.6cm}{\centering\small \textbf{spline} (Thomas) /\\ \textbf{barycentric} Lagrange /\\ \textbf{least squares} (QR, deg.\ 4)}} &
+\fbox{\parbox{3.2cm}{\centering\small noon: $L'(t)=0$\\ exact derivative or\\ central difference + bisection}} &
+\fbox{\parbox{2.6cm}{\centering\small latitude $\varphi$\\ longitude $\lambda$}}
+\end{tabular}\\[10pt]
+\small 10 photos per batch, 11:30--14:30: \textbf{equispaced} vs \textbf{Chebyshev} times;
+37-photo dense set as reference.
+\end{frame}
+% NOTES (slide 3, ~1:30): k-means uses the squared Euclidean norm on RGB colours; the darkest cluster is
+% the shadow, BFS keeps the part connected to the stick base. Sobel gradient magnitude is sampled along
+% the shadow axis with bilinear interpolation; a parabola through the 3 samples around the peak gives
+% the sub-pixel tip. Spline: tridiagonal system, Thomas algorithm O(n). Barycentric: no Vandermonde
+% matrix. Least squares: QR, not normal equations (condition number squared). Chebyshev times cluster
+% at the ends and fight Runge.
+
+% ---------------------------------------------------------------- 4
+\begin{frame}{Shadow detection (simulated field photo)}
+\centering
+\includegraphics[width=\textwidth]{simulated_field/fig_detection.png}\\[6pt]
+\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Length error vs truth & equispaced & Chebyshev & dense \\
+\midrule
+\texttt{synthetic}: RMS / max (cm) & 0.150 / 0.235 & 0.141 / 0.233 & 0.121 / 0.246 \\
+\texttt{simulated\_field}: RMS / max (cm) & 0.205 / 0.488 & 0.196 / 0.287 & 0.237 / 0.590 \\
+\bottomrule
+\end{tabular}\\[4pt]
+\footnotesize E4: $k=2$ fails on field photos (RMS 16.988\,cm): the shadow merges with dark ground; $k=3,4$ work.
+\end{frame}
+% NOTES (slide 4, ~1:00): Left to right: photo, k-means labels (dark ground patches also land in the
+% shadow cluster, removed by connectivity), Sobel magnitude, region + tip, edge profile with the
+% sub-pixel peak in red. One pixel is 0.12 cm.
+
+% ---------------------------------------------------------------- 5
+\begin{frame}{Shadow curves and solar noon}
+\centering
+\includegraphics[height=0.72\textheight]{simulated_field/fig_curves.png}\\[2pt]
+\footnotesize Left: equispaced, right: Chebyshev. Noon = zero of the derivative (bottom).
+Barycentric polynomial oscillates at the ends of the equispaced window.\\
+Max interpolation error vs dense set (barycentric): equispaced 1.908\,cm, Chebyshev 0.609\,cm.
+\end{frame}
+% NOTES (slide 5, ~1:30): The derivative crosses zero at noon; all three methods agree near noon but the
+% barycentric polynomial wiggles at the ends with equispaced times (start of Runge). Chebyshev times
+% reduce the polynomial's max error against the dense set from 1.908 to 0.609 cm (synthetic: 0.802 to
+% 0.255 cm).
+
+% ---------------------------------------------------------------- 6
+\begin{frame}{Key results (errors in degrees)}
+\centering\small
+\begin{tabular}{@{}llrrrr@{}}
+\toprule
+ & & \multicolumn{2}{c}{\texttt{synthetic}} & \multicolumn{2}{c}{\texttt{simulated\_field}} \\
+batch & method & lat err & lon err & lat err & lon err \\
+\midrule
+equispaced & spline        & $+0.054$ & $-0.094$ & $-0.008$ & $-0.283$ \\
+           & least squares & $+0.046$ & $-0.182$ & $+0.003$ & $-0.187$ \\
+Chebyshev  & spline        & $-0.002$ & $+0.229$ & $+0.052$ & $-0.206$ \\
+           & barycentric   & $-0.001$ & $+0.399$ & $+0.053$ & $+0.073$ \\
+           & least squares & $+0.017$ & $-0.049$ & $+0.009$ & $+0.365$ \\
+dense (37) & spline        & $-0.003$ & $-1.031$ & $+0.020$ & $-2.689$ \\
+           & least squares & $+0.010$ & $-0.023$ & $+0.013$ & $-0.013$ \\
+\bottomrule
+\end{tabular}\\[6pt]
+\begin{itemize}\small
+\item 10 photos: latitude error $\le 0.054\dg$, longitude error $0.016\dg$ to $0.399\dg$
+\item 37 photos: interpolation fails (spline wobbles, degree-36 polynomial: Runge); least squares is best
+\item Model bias even with perfect data: longitude $+0.0405\dg$ / $+0.0330\dg$ (declination drifts during the day)
+\end{itemize}
+\end{frame}
+% NOTES (slide 6, ~1:30): True position 41.7167 N, 44.7833 E. Latitude is always good; longitude
+% varies a lot between methods, which is the flat-minimum problem. With all 37 dense photos the spline
+% passes through every noisy point so its derivative wobbles (noon off by minutes), and the barycentric
+% polynomial of degree 36 explodes (Lmin = -3392733.570 cm). Least squares averages the noise out.
+% Model check: from the exact curve, latitude is recovered to 1.1e-05 deg; shortest shadow is 9.73 s
+% before hour angle 0 on 25 Nov.
+
+% ---------------------------------------------------------------- 7
+\begin{frame}{Sensitivity highlights (\texttt{synthetic})}
+\centering
+\includegraphics[width=0.36\textwidth]{synthetic/fig_e7_degree.png}\hfill
+\includegraphics[width=0.62\textwidth]{synthetic/fig_e3_count.png}\\[2pt]
+\begin{columns}[T]
+\column{0.49\textwidth}\footnotesize
+\begin{itemize}
+\item[\textbf{E1}] Length noise $\sigma=0.5$\,cm (spline): std latitude $0.1029\dg$, std longitude $2.156\dg$.
+\item[\textbf{E7}] RMS longitude error: 0.216 (degree 2), 0.644 (degree 4), 2.259 (spline). Low degree: low variance, more bias.
+\item[\textbf{E2}] $H$ measured 1\,cm short: latitude error $+0.527\dg$.
+\end{itemize}
+\column{0.49\textwidth}\footnotesize
+\begin{itemize}
+\item[\textbf{E3}] Equispaced barycentric: 0.27\,cm (5 photos) $\to$ $3.33\times10^{3}$\,cm (25): \textbf{Runge}. Chebyshev: 0.181\,cm at 23.
+\item[\textbf{E5}] cond$(V)=7.52\times10^{19}$ in raw hours vs $4.63\times10^{3}$ scaled (10 nodes).
+\item[\textbf{E6}] Step-size U-curve: smallest error at $h=10^{-5}$\,h.
+\end{itemize}
+\end{columns}
+\end{frame}
+% NOTES (slide 7, ~2:00): E1: same noise, latitude barely moves, longitude moves far more: the flat
+% minimum. E7: low degree = low variance but bias (degree 2 shifts latitude negative in all 4 cases),
+% degree 4 is the compromise. E3: Runge with equispaced times; Chebyshev keeps the error small until the
+% times, rounded to the 5-minute grid, stop being Chebyshev nodes (29 photos). E5: Vandermonde in raw
+% hours is beyond 1/eps; scaling to [-1,1] or the barycentric form fixes it. In float32 a flat minimum
+% cannot be found by comparing values (noon moves up to 4.083 s). E6: O(h^2) truncation vs eps/h
+% round-off, minimum near 1e-5 h. E2: measure H to millimetres.
+
+% ---------------------------------------------------------------- 8
+\begin{frame}{AI Usage and Transparency}
+\small
+\begin{columns}[T]
+\column{0.5\textwidth}
+\textbf{Tools:} Claude (Anthropic) in the claude.ai chat; Claude Code (AI coding agent).\\[4pt]
+\textbf{AI-assisted:} topic choice; theory explanations; all Python code (k-means, Sobel, spline,
+barycentric, least squares, astronomy, simulation, sensitivity); the simulated photos; README, report,
+slides, supplementary.
+\column{0.5\textwidth}
+\textbf{Validation:} known true answer (latitude recovered to $1.1\times10^{-5}\dg$ from exact
+astronomy); results match course theory (Runge, Chebyshev, conditioning, U-curve); fixed seeds,
+byte-identical reruns. I read the code, ran it myself, and checked it against the lecture notes.\\[4pt]
+\textbf{Risks:} hallucinated formula coefficients (checked by the inverse test); simulated data may be
+too optimistic; misread results (every number checked against the result files).
+\end{columns}
+\vfill
+\begin{block}{Conclusion}
+Latitude from a stick: easy ($\le 0.054\dg$). Longitude: hard (flat minimum); least squares + good
+photo times help most. Next step: real photos with the same code.
+\end{block}
+\end{frame}
+% NOTES (slide 8, ~1:00): Be open about what AI did and what I checked. The main safeguard is the
+% known answer: simulation + inverse formulas recover the input latitude, so a wrong formula would show.
+
+\end{document}

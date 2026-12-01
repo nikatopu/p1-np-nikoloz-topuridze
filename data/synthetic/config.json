@@ -1,0 +1,23 @@
+{
+  "stick_height_cm": 50.0,
+  "stick_radius_cm": 1.5,
+  "cm_per_px": 0.12,
+  "base_px": [
+    800.0,
+    1120.0
+  ],
+  "utc_offset": 4,
+  "true_lat": 41.7167,
+  "true_lon": 44.7833,
+  "batches": [
+    "equispaced",
+    "chebyshev",
+    "dense"
+  ],
+  "reference_batch": "dense",
+  "window": [
+    "11:30",
+    "14:30"
+  ],
+  "date": "2026-11-25"
+}
