@@ -23,11 +23,12 @@ if __name__ == "__main__":
     a = p.parse_args()
     t0 = time.time()
     data = os.path.normpath(a.data)
-    if os.path.basename(data) in make_synthetic.PROFILES:
+    if os.path.basename(data) in make_synthetic.PROFILES:   # simulated data: regenerate the photos first
         make_synthetic.main([os.path.basename(data)])
     out = os.path.join(ROOT, "results", os.path.basename(data))
-    pipeline.run(data, out)
+    pipeline.run(data, out)                    # measure, estimate, write lengths_*.csv
     import sys
+    # sensitivity.main() reads its arguments from sys.argv; it reuses the lengths_*.csv above
     sys.argv = ["sensitivity.py", "--data", data, "--out", out]
     sensitivity.main()
     model_check.main(["--data", data, "--out", out])

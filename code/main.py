@@ -4,6 +4,13 @@ Usage:
     python code/main.py --data data/synthetic
     python code/main.py --data data/real
 Results go to results/<name of the data folder>/.
+
+Steps, for every batch of photos (equispaced, chebyshev, dense):
+  1. imageproc.detect_shadow measures each shadow in pixels; times cm_per_px gives cm.
+  2. Each of the three methods (spline, barycentric, least squares) turns the
+     points (t_j, L_j) into a curve L(t).
+  3. interp.find_min finds the time t* of the shortest shadow (solar noon) and L_min.
+  4. astro gives latitude from L_min and longitude from t*.
 """
 import argparse
 import csv
@@ -26,6 +33,7 @@ LSQ_DEGREE = 4
 
 
 def fmt_clock(h):
+    """Hours -> 'HH:MM:SS', rounded to the nearest second."""
     s = int(round(h * 3600))
     return f"{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}"
 
@@ -46,10 +54,12 @@ def measure_batch(data_dir, cfg, batch, keep=False, perturb=None, **detect_kw):
         if perturb is not None:
             rgb = perturb(rgb)
         r = ip.detect_shadow(rgb, cfg["base_px"], **detect_kw)
-        # a thick stick's shadow reaches one radius past its centre line
+        # pixels -> cm with one scale factor: the camera looks straight down at flat ground.
+        # A thick stick's shadow reaches one radius past its centre line
         lengths.append(r["length_px"] * cfg["cm_per_px"] - cfg.get("stick_radius_cm", 0.0))
         if keep:
             details.append(r)
+    # sort by time: the interpolants need increasing nodes
     order = np.argsort(times)
     out = {
         "names": [names[i] for i in order],
@@ -65,6 +75,7 @@ def measure_batch(data_dir, cfg, batch, keep=False, perturb=None, **detect_kw):
 # ---------- estimating ----------
 
 def interpolant(method, t, L, dtype=np.float64, deg=LSQ_DEGREE):
+    """The curve L(t) for one method. All three have the same interface: f(t), f.deriv(t)."""
     if method == "spline":
         return NaturalSpline(t, L, dtype)
     if method == "barycentric":
@@ -73,7 +84,16 @@ def interpolant(method, t, L, dtype=np.float64, deg=LSQ_DEGREE):
 
 
 def estimate(t, L, cfg, method, dtype=np.float64, height=None, deriv=None, deg=LSQ_DEGREE):
-    """Solar noon, shortest shadow, latitude and longitude from (time, length) data."""
+    """Solar noon, shortest shadow, latitude and longitude from (time, length) data.
+
+    1. f = curve through (or least-squares fit to) the points (t_j, L_j).
+    2. Solar noon t* = the minimum of f on [t_min, t_max], found by find_min as the zero
+       of f'. f' is the curve's own derivative unless `deriv` builds another one (experiment
+       E6 passes a central difference).
+    3. L_min = f(t*). Latitude from L_min and the stick height, longitude from t*.
+    `height` replaces the stick height (experiment E2); `dtype` sets the floating-point
+    precision (experiment E5); `deg` is the least-squares degree (experiment E7).
+    """
     f = interpolant(method, t, L, dtype, deg)
     df = deriv(f) if deriv is not None else f.deriv
     noon, Lmin, interior = find_min(f, df, float(t.min()), float(t.max()))
@@ -86,6 +106,7 @@ def estimate(t, L, cfg, method, dtype=np.float64, height=None, deriv=None, deg=L
 
 
 def true_curve(cfg, t):
+    """Exact shadow length at times t from the sun model, at the true position (for plots)."""
     doy = astro.day_of_year(cfg["date"])
     return astro.shadow_of_stick(cfg["stick_height_cm"], cfg["true_lat"], cfg["true_lon"],
                                  doy, t, cfg["utc_offset"])[0]
@@ -94,6 +115,8 @@ def true_curve(cfg, t):
 # ---------- outputs ----------
 
 def save_lengths(out_dir, batch, m):
+    """Write lengths_<batch>.csv: time and measured length of every photo, and the error
+    against the true length when it is known (synthetic data)."""
     with open(os.path.join(out_dir, f"lengths_{batch}.csv"), "w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
         w.writerow(["filename", "time", "length_cm"] + (["true_length_cm", "error_cm"] if m["truth"] is not None else []))
@@ -105,6 +128,7 @@ def save_lengths(out_dir, batch, m):
 
 
 def plot_detection(out_dir, m, cfg):
+    """fig_detection.png: the detector's steps on the middle photo of the batch."""
     r = m["details"][len(m["details"]) // 2]
     bx, by = r["base_work"]
     u = r["direction"]
@@ -126,6 +150,8 @@ def plot_detection(out_dir, m, cfg):
 
 
 def plot_curves(out_dir, meas, ests, cfg, batches, ref):
+    """fig_curves.png: for each batch, the three curves with their minima (top row) and
+    their derivatives, whose zero is solar noon (bottom row)."""
     fig, axes = plt.subplots(2, len(batches), figsize=(7 * len(batches), 8), squeeze=False)
     tt = np.linspace(min(meas[b]["times"].min() for b in batches), max(meas[b]["times"].max() for b in batches), 600)
     for j, b in enumerate(batches):
@@ -150,7 +176,13 @@ def plot_curves(out_dir, meas, ests, cfg, batches, ref):
 
 
 def interp_errors(meas, ests, b, mth, ref):
-    """Max and RMS (discrete L-infinity and L2) error of an interpolant against the dense set."""
+    """Max and RMS (discrete L-infinity and L2) error of an interpolant against the dense set.
+
+    e_j = f(t_j) - L_j at the dense photos t_j that lie inside the batch's time range
+    (points outside would measure extrapolation). max = max_j |e_j|,
+    RMS = sqrt(mean_j e_j^2). The dense lengths are measurements too, so the error
+    includes their measurement noise.
+    """
     if not ref or ref not in meas or b == ref:
         return None, None
     tr, Lr = meas[ref]["times"], meas[ref]["lengths"]
@@ -160,23 +192,28 @@ def interp_errors(meas, ests, b, mth, ref):
 
 
 def run(data_dir, out_dir):
+    """The whole pipeline on one data folder; writes CSVs, figures and summary.md."""
     cfg = dataio.load_config(data_dir)
     os.makedirs(out_dir, exist_ok=True)
+    # batches whose folder exists and has photos (data/real may have empty folders)
     batches = [b for b in cfg["batches"] if os.path.isdir(os.path.join(data_dir, b))
                and dataio.list_images(os.path.join(data_dir, b))]
     if not batches:
         raise SystemExit(f"No photos found in the batch folders of {data_dir}")
-    ref = cfg.get("reference_batch")
+    ref = cfg.get("reference_batch")          # the dense batch: a reference curve for the others
     meas, ests = {}, {}
+    # image processing; the detector's intermediate images are kept for the first batch only
     for b in batches:
         meas[b] = measure_batch(data_dir, cfg, b, keep=(b == batches[0]))
         save_lengths(out_dir, b, meas[b])
         print(f"measured {b}: {len(meas[b]['names'])} photos")
     plot_detection(out_dir, meas[batches[0]], cfg)
+    # every batch with every method
     for b in batches:
         for mth in METHODS:
             ests[(b, mth)] = estimate(meas[b]["times"], meas[b]["lengths"], cfg, mth)
 
+    # the dense batch appears as grey reference points, not as a panel of its own
     shown = [b for b in batches if b != ref] or batches
     plot_curves(out_dir, meas, ests, cfg, shown, ref)
 
@@ -197,6 +234,7 @@ def run(data_dir, out_dir):
         w.writeheader()
         w.writerows(rows)
 
+    # measurement error against the true lengths: max |err|, RMS, and the mean (a bias)
     det = []
     for b in batches:
         if meas[b]["truth"] is not None:
@@ -212,6 +250,8 @@ def run(data_dir, out_dir):
         lines.append(f"| {r['batch']} | {r['method']} | {r['photos']} | {r['noon']} | {r['Lmin_cm']:.3f} | "
                      f"{r['lat']:.3f} | {r['lat_err']:+.3f} | {r['lon']:.3f} | {r['lon_err']:+.3f} | "
                      f"{fm(r['interp_max_cm'])} | {fm(r['interp_rms_cm'])} |")
+    # A minimum more than 10 % below the shortest measured shadow means the curve overshoots
+    # between the points: polynomial oscillation, not a real dip in the data.
     wild = [r for r in rows if r["Lmin_cm"] < 0.9 * min(meas[r["batch"]]["lengths"])]
     if wild:
         lines += ["", "Note: " + ", ".join(f"{r['batch']}/{r['method']}" for r in wild)

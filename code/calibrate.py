@@ -27,7 +27,7 @@ def main():
         return
     path = sys.argv[1]
     cfg_path = sys.argv[2] if len(sys.argv) > 2 else os.path.join(HERE, "..", "data", "real", "config.json")
-    img = load_rgb(path)
+    img = load_rgb(path)                  # rotated by EXIF exactly as the detector sees it
     plt.imshow(img)
     plt.title("Click: 1) stick base, 2) ruler mark, 3) second ruler mark")
     pts = plt.ginput(3, timeout=0)
@@ -37,6 +37,9 @@ def main():
         return
     base, p1, p2 = (np.array(p) for p in pts)
     cm = float(input("Distance between the two ruler marks (cm): "))
+    # scale = real distance / pixel distance (Euclidean norm of the click difference).
+    # One number holds for the whole image because the camera looks straight down at
+    # flat ground, so there is no perspective change across the image.
     cm_per_px = cm / np.linalg.norm(p2 - p1)
     with open(cfg_path, encoding="utf-8") as fh:
         cfg = json.load(fh)
